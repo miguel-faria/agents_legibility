@@ -1,7 +1,7 @@
 #!/bin/bash
 
 date;hostname;pwd
-options=$(getopt -o n:,m:,s:,j: -l food:,spawn:,field:,prey-type: -- "$@")
+options=$(getopt -o n:,m:,s:,j: -l food:,spawn:,field:,prey-type:,preys: -- "$@")
 if [ "$HOSTNAME" = "artemis" ] || [ "$HOSTNAME" = "poseidon" ] || [ "$HOSTNAME" = "maia" ] ; then
   logs_dir="/mnt/scratch-artemis/miguelfaria/logs/pursuit"
   data_dir="/mnt/data-artemis/miguelfaria/deep_rl/data"

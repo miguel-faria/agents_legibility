@@ -98,12 +98,17 @@ class TomAgent(Agent):
 		# self._interaction_likelihoods = jnp.zeros(self._n_tasks)
 		self._predict_task = self._tasks[0]
 	
-	def sample_probability(self, obs: jnp.ndarray, a: int, conf: float) -> jnp.ndarray:
+	def sample_probability(self, obs: jnp.ndarray, a: int, conf: float, logger: Logger = None) -> jnp.ndarray:
 		goals_likelihood = []
 		model_id = list(self._goal_models.keys())[0]
-		
+
+		if logger is not None:
+			logger.info('N tasks: ', self._n_tasks)
 		for task_idx in range(self._n_tasks):
 			q = jax.device_get(self._sample_models[model_id].q_network.apply(self._sample_models[model_id].online_state.params, obs[task_idx])[0])
+			if logger is not None:
+				logger.info('Task %d Q-values: %s Advantage: %s Action Q: %s Action Advantage: %s' % (task_idx, str(q), str(q - q.max()), str(q[a]), str(q[a] - q.max())))
+				logger.info('Task %d sample prob: %f \t %f' % (task_idx, jnp.exp(self._sign * conf * (q[a] - q.max())), jnp.sum(jnp.exp(self._sign * conf * (q - q.max())))))
 			goals_likelihood += [jnp.exp(self._sign * conf * (q[a] - q.max())) / jnp.sum(jnp.exp(self._sign * conf * (q - q.max())))]
 		
 		goals_likelihood = jnp.array(goals_likelihood)
@@ -140,11 +145,12 @@ class TomAgent(Agent):
 			return '', -1
 		
 		states, action = sample
-		sample_prob = self.sample_probability(states, action, conf)
+		sample_prob = self.sample_probability(states, action, conf, logger)
 		self._interaction_likelihoods = jnp.vstack((self._interaction_likelihoods, sample_prob))
 		
 		likelihoods = jnp.cumprod(self._interaction_likelihoods, axis=0)[-1]
 		goals_prob = likelihoods * self._goal_prob
+		logger.info('Sample prob: ' + str(sample_prob) + '\tLikelhihoods: ' + str(likelihoods) + '\tGoals prior: ' + str(self._goal_prob))
 		# likelihoods = jnp.cumsum(self._interaction_likelihoods, axis=0)[-1]
 		# goals_prob = likelihoods + self._goal_prob
 		goals_prob_sum = goals_prob.sum()
@@ -457,7 +463,7 @@ def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger:
 				preys_left = env.prey_alive_ids.copy()
 				task = preys_left.pop(rng_gen.integers(n_preys_alive))
 				env.target = task
-				logger.info(env.get_env_log())
+		logger.info(env.get_env_log())
 		
 		# Update leader and ToM agents' observations
 		logger.info('Preys alive: %s' % ', '.join([str(prey) for prey in env.prey_alive_ids]))
