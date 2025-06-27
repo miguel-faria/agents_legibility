@@ -715,12 +715,12 @@ class TargetPursuitEnv(PursuitEnv):
 		free_layer = np.ones(layer_size)
 		free_layer[:self._hunter_sight, :] = 0
 		free_layer[-self._hunter_sight:, :] = 0
-		free_layer[:, self._hunter_sight] = 0
+		free_layer[:, :self._hunter_sight] = 0
 		free_layer[:, -self._hunter_sight:] = 0
 		
 		target_layer = np.zeros(layer_size)
 		if self.agents[target_id].alive:
-			target_pos = [*self.agents[target_id].pos]
+			target_pos = self.agents[target_id].pos
 			target_layer[target_pos[0] + self._hunter_sight, target_pos[1] + self._hunter_sight] = 1
 		
 		for agent in self._agents.values():

@@ -19,7 +19,8 @@ from dl_envs.pursuit.agents.agent import Agent as PreyAgent
 
 
 RNG_SEED = 4072023
-TEST_RNG_SEED = 12072023
+# TEST_RNG_SEED = 12072023
+TEST_RNG_SEED = 20240729
 ACTION_DIM = 5
 MAX_EPOCH = 500
 PREY_TYPES = {'idle': 0, 'greedy': 1, 'random': 2}
@@ -43,20 +44,21 @@ def main():
 	dueling_dqn = True
 	use_ddqn = True
 	use_cnn = True
-	use_render = False
+	use_render = True
 	n_hunters = 2
-	n_legible_agents = 0
-	n_spawn_preys = 6
+	n_legible_agents = 1
+	n_spawn_preys = 7
 	min_preys = 1
 	hunter_ids = ['h%d' % i for i in range(1, n_hunters + 1)]
-	field_size = (10, 10)
+	field_size = (15, 15)
 	sight = field_size[0]
 	prey_ids = ['p%d' % i for i in range(1, n_spawn_preys + 1)]
-	prey_type = 'random'
+	prey_type = 'greedy'
 	n_catch = 2
 	catch_reward = 5
 	max_steps = 600
-	n_cycles = 100
+	n_cycles = 10
+	seed_offset = 21
 	hunters = []
 	preys = []
 	for idx in range(n_hunters):
@@ -86,9 +88,9 @@ def main():
 	print('Starting Pursuit DQN Test')
 	print('#########################')
 	print('Environment setup')
-	rng_gen = np.random.default_rng(TEST_RNG_SEED)
+	rng_gen = np.random.default_rng(TEST_RNG_SEED + seed_offset)
 	env = TargetPursuitEnv(hunters, preys, field_size, sight, prey_ids[rng_gen.integers(n_spawn_preys)], n_catch, max_steps, use_layer_obs=True, agent_centered=True, catch_reward=catch_reward)
-	env.seed(TEST_RNG_SEED)
+	env.seed(TEST_RNG_SEED + seed_offset)
 	if isinstance(env.observation_space, MultiBinary):
 		obs_space = MultiBinary([*env.observation_space.shape[1:]])
 	else:
@@ -102,19 +104,21 @@ def main():
 	prey_agents = {}
 	for i, prey_id in enumerate(prey_ids):
 		if prey_type == 'random':
-			prey_agents[prey_id] = RandomPrey(prey_id, 2, 0, TEST_RNG_SEED + i)
+			prey_agents[prey_id] = RandomPrey(prey_id, 2, 0, TEST_RNG_SEED + seed_offset + i)
 		elif prey_type == 'greedy':
-			prey_agents[prey_id] = GreedyPrey(prey_id, 2, 0, TEST_RNG_SEED + i)
+			prey_agents[prey_id] = GreedyPrey(prey_id, 2, 0, TEST_RNG_SEED + seed_offset + i)
 		else:
-			prey_agents[prey_id] = PreyAgent(prey_id, 2, 0, TEST_RNG_SEED + i)
+			prey_agents[prey_id] = PreyAgent(prey_id, 2, 0, TEST_RNG_SEED + seed_offset + i)
 	
 	print('Testing trained model')
-	np.random.seed(TEST_RNG_SEED)
+	np.random.seed(TEST_RNG_SEED + seed_offset)
 	avg_epochs = 0
 	for it in range(n_cycles):
 		legible_dqn_model.load_model(('%d-preys_single_model.model' % n_spawn_preys), legible_model_path, None, obs_shape, False)
 		optim_dqn_model.load_model(('%d-preys_single_model.model' % n_spawn_preys), optimal_model_path, None, obs_shape, False)
 		obs, *_ = env.reset()
+		prey_obs = [env.make_target_grid_obs(prey)[0] for prey in env.prey_alive_ids]
+		print('Leader sample same as leader obs: %s' % str([[(obs[0][idx] == sample[idx]).all() for idx in range(len(obs[0]))] for sample in prey_obs]))
 		epoch = 0
 		history = []
 		game_over = False

@@ -102,12 +102,10 @@ class TomAgent(Agent):
 		goals_likelihood = []
 		model_id = list(self._goal_models.keys())[0]
 
-		if logger is not None:
-			logger.info('N tasks: ', self._n_tasks)
 		for task_idx in range(self._n_tasks):
 			q = jax.device_get(self._sample_models[model_id].q_network.apply(self._sample_models[model_id].online_state.params, obs[task_idx])[0])
 			if logger is not None:
-				logger.info('Task %d Q-values: %s Advantage: %s Action Q: %s Action Advantage: %s' % (task_idx, str(q), str(q - q.max()), str(q[a]), str(q[a] - q.max())))
+				logger.info('Task %d q-values: %s advantage: %s action %s Q: %s Advantage: %s' % (task_idx, str(q), str(q - q.max()), Action(a).name, str(q[a]), str(q[a] - q.max())))
 				logger.info('Task %d sample prob: %f \t %f' % (task_idx, jnp.exp(self._sign * conf * (q[a] - q.max())), jnp.sum(jnp.exp(self._sign * conf * (q - q.max())))))
 			goals_likelihood += [jnp.exp(self._sign * conf * (q[a] - q.max())) / jnp.sum(jnp.exp(self._sign * conf * (q - q.max())))]
 		
@@ -145,16 +143,14 @@ class TomAgent(Agent):
 			return '', -1
 		
 		states, action = sample
-		sample_prob = self.sample_probability(states, action, conf, logger)
+		sample_prob = self.sample_probability(states, action, conf)
 		self._interaction_likelihoods = jnp.vstack((self._interaction_likelihoods, sample_prob))
 		
 		likelihoods = jnp.cumprod(self._interaction_likelihoods, axis=0)[-1]
 		goals_prob = likelihoods * self._goal_prob
-		logger.info('Sample prob: ' + str(sample_prob) + '\tLikelhihoods: ' + str(likelihoods) + '\tGoals prior: ' + str(self._goal_prob))
 		# likelihoods = jnp.cumsum(self._interaction_likelihoods, axis=0)[-1]
 		# goals_prob = likelihoods + self._goal_prob
 		goals_prob_sum = goals_prob.sum()
-		logger.info('Goals prob: ' + str(goals_prob) + ' - ' + str(goals_prob_sum))
 		if goals_prob_sum == 0:
 			p_max = jnp.ones(self._n_tasks) / self._n_tasks
 		elif goals_prob_sum < 1e-24:
@@ -163,7 +159,6 @@ class TomAgent(Agent):
 			p_max = goals_prob / goals_prob_sum
 			# p_max = goals_prob - goals_prob_sum
 		max_idx = jnp.argwhere(p_max == jnp.amax(p_max)).ravel()
-		logger.info('Task probabilities: ' + str(p_max) + ' - ' + str(max_idx))
 		self._rng_key, subkey = jax.random.split(self._rng_key)
 		max_task_prob = jax.random.choice(subkey, max_idx)
 		task_conf = float(p_max[max_task_prob])
@@ -171,9 +166,11 @@ class TomAgent(Agent):
 		
 		return task_id, task_conf
 	
-	def get_actions(self, task_id: str, obs: jnp.ndarray) -> int:
+	def get_actions(self, task_id: str, obs: jnp.ndarray, logger: Logger = None) -> int:
 		model_id = list(self._goal_models.keys())[0]
 		q = jax.device_get(self._goal_models[model_id].q_network.apply(self._goal_models[model_id].online_state.params, obs)[0])
+		if logger is not None:
+			logger.info("Agent %d, task %s, Q-values: %s" % (self._agent_id, task_id, str(q)))
 		pol = jnp.isclose(q, q.max(), rtol=1e-10, atol=1e-10).astype(int)
 		pol = pol / pol.sum()
 		# print(self._agent_id, task_id, q, q - q.max(), pol)
@@ -365,10 +362,11 @@ def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger:
 	n_preys_alive = n_preys
 	obs, *_ = env.reset()
 	
+	# print(cnn_shape)
 	recent_states = [''.join([''.join(str(x) for x in env.agents[a_id].pos) for a_id in env.agents.keys() if env.agents[a_id].alive])]
 	if use_cnn:
 		leader_obs = obs[0].reshape((1, *cnn_shape))
-		leader_sample = [env.make_target_grid_obs(prey)[LEADER_ID].reshape((1, *cnn_shape))  for prey in env.prey_alive_ids]
+		leader_sample = [env.make_target_grid_obs(prey)[LEADER_ID].reshape((1, *cnn_shape)) for prey in env.prey_alive_ids]
 		tom_obs = [[env.make_target_grid_obs(prey)[idx + 1].reshape((1, *cnn_shape)) for prey in env.prey_alive_ids if prey == tom_agents[idx].predict_task][0] for idx in range(n_tom_hunters)]
 	else:
 		leader_obs = obs[0]
@@ -401,9 +399,10 @@ def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger:
 																														predicted_objectives, task) + ', '.join(env.prey_alive_ids))
 		n_steps += 1
 		if use_cnn:
-			last_leader_sample = ([env.make_target_grid_obs(prey)[LEADER_ID].reshape((1, *cnn_shape)) for prey in env.prey_alive_ids], actions[LEADER_ID])
+			last_leader_sample = ([env.make_target_grid_obs(prey)[LEADER_ID].reshape((1, *cnn_shape)) for prey in env.prey_alive_ids].copy(), actions[LEADER_ID])
 		else:
-			last_leader_sample = ([env.make_target_grid_obs(prey)[LEADER_ID] for prey in env.prey_alive_ids], actions[LEADER_ID])
+			last_leader_sample = ([env.make_target_grid_obs(prey)[LEADER_ID] for prey in env.prey_alive_ids].copy(), actions[LEADER_ID])
+		
 		if any([task != tom_agents[idx].predict_task for idx in range(n_tom_hunters)]):
 			later_error = n_steps
 		logger.info('Actions: %s' % ', '.join([str(Action(action).name) for action in actions]))
@@ -430,9 +429,9 @@ def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger:
 				for idx in range(n_tom_hunters):
 					tom_agents[idx].init_interaction(tasks)
 				if use_cnn:
-					last_leader_sample = ([env.make_target_grid_obs(prey)[LEADER_ID].reshape((1, *cnn_shape))  for prey in env.prey_alive_ids], Action.STAY)
+					last_leader_sample = ([env.make_target_grid_obs(prey)[LEADER_ID].reshape((1, *cnn_shape)) for prey in env.prey_alive_ids].copy(), Action.STAY)
 				else:
-					last_leader_sample = ([env.make_target_grid_obs(prey)[LEADER_ID] for prey in env.prey_alive_ids], Action.STAY)
+					last_leader_sample = ([env.make_target_grid_obs(prey)[LEADER_ID] for prey in env.prey_alive_ids].copy(), Action.STAY)
 				recent_states = []
 				
 				# Update decision models

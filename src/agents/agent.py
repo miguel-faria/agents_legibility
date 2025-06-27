@@ -61,8 +61,10 @@ class Agent(object):
 		self._tasks = interaction_tasks.copy()
 		self._n_tasks = len(interaction_tasks)
 	
-	def get_actions(self, task_id: str, obs: jnp.ndarray) -> int:
+	def get_actions(self, task_id: str, obs: jnp.ndarray, logger: Logger = None) -> int:
 		q = jax.device_get(self._goal_models[task_id].q_network.apply(self._goal_models[task_id].online_state.params, obs)[0])
+		if logger is not None:
+			logger.info("Agent %d, task %s, Q-values: %s", self._agent_id, task_id, str(q))
 		pol = jnp.isclose(q, q.max(), rtol=1e-10, atol=1e-10).astype(int)
 		pol = pol / pol.sum()
 		# print(self._agent_id, task_id, q, q - q.max(), pol)

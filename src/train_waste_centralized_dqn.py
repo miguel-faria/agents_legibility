@@ -97,8 +97,8 @@ def heuristic_execution(waste_env: Union[ToxicWasteEnvV1, ToxicWasteEnvV2], agen
 def train_astro_model(waste_env: ToxicWasteEnvV2, waste_model: CentralizedMADQN, agent_models: List[GreedyAgent], waste_order: List,
                       num_iterations: int, max_timesteps: int, batch_size: int, optim_learn_rate: float, tau: float, initial_eps: float, final_eps: float,
                       eps_type: str, rng_seed: int, logger: logging.Logger, exploration_decay: float = 0.99, warmup: int = 0, target_freq: int = 1000,
-                      train_freq: int = 10, greedy_actions: bool = True, debug_mode: bool = False, use_frames: bool = False,
-                      anneal_cool: float = 0.9, use_tracker: bool = False, performance_tracker: Optional[Run] = None, tracker_panel: str = '') -> List:
+                      train_freq: int = 10, greedy_actions: bool = True, debug_mode: bool = False, use_frames: bool = False, anneal_cool: float = 0.9, use_tracker: bool = False,
+					  performance_tracker: Optional[Run] = None, tracker_panel: str = '', checkpoint_frequency: int = 1000) -> List:
 	history = []
 	random.seed(rng_seed)
 	np.random.seed(rng_seed)
@@ -235,6 +235,10 @@ def train_astro_model(waste_env: ToxicWasteEnvV2, waste_model: CentralizedMADQN,
 				avg_loss = []
 				done = True
 				[model.reset(waste_order, dict([(idx, waste_env.objects[idx].position) for idx in range(waste_env.n_objects)])) for model in agent_models]
+		
+		if it % checkpoint_frequency == 0:
+			logger.info('Saving model at iteration %d' % it)
+			waste_model.save_model('optimal_' + game_level + '_' + problem_type + '_' + it, waste_env.use_render, waste_env.render_mode)
 
 
 def main():
@@ -309,6 +313,7 @@ def main():
 	parser.add_argument('--agent-centered', dest='centered_obs', action='store_true', help='')
 	parser.add_argument('--use-encoding', dest='use_encoding', action='store_true', help='')
 	parser.add_argument('--layer-obs', dest='use_layers', action='store_true', help='Environment observation in layer organization')
+	parser.add_argument('--frames', dest='use_frames', action='store_true', help='Flag signaling the use of frames as observation for the environment')
 	parser.add_argument('--render', dest='use_render', action='store_true', help='Flag signaling the use of a render')
 	parser.add_argument('--render-mode', dest='render_mode', type=str, nargs='+', required=False, default=None,
 	                    help='List of render modes for the environment')
@@ -361,6 +366,7 @@ def main():
 	use_encoding = args.use_encoding
 	render_mode = args.render_mode
 	use_render = args.use_render
+	use_frames = args.use_frames
 
 	os.environ["XLA_PYTHON_CLIENT_MEM_FRACTION"] = args.fraction
 	if not use_gpu:
@@ -372,7 +378,7 @@ def main():
 	data_dir = Path(args.data_dir) if args.data_dir != '' else home_dir / 'data'
 	models_dir = Path(args.models_dir) / 'models' if args.models_dir != '' else home_dir / 'models'
 	configs_dir = data_dir / 'configs'
-	model_path = models_dir / 'astro_disposal_dqn' / now.strftime("%Y%m%d-%H%M%S")
+	model_path = models_dir / 'waste_disposal_dqn' / now.strftime("%Y%m%d-%H%M%S")
 	rng_gen = np.random.default_rng(RNG_SEED)
 
 	if chkpt_file != '' and args.restart_train:
@@ -421,7 +427,7 @@ def main():
 			pool_padding = arch_data[architecture]['pool_padding']
 			cnn_properties = [n_conv_layers, cnn_size, cnn_kernel, cnn_strides, pool_window, pool_strides, pool_padding]
 
-	run = wandb.init(project='trustat-toxic-waste', entity='ana-v-carrasco97-inesc-id',
+	run = wandb.init(project='toxic-waste-disposal', entity='miguel-faria',
 	                 config={
 			                 "agent_type":           "joint_policy",
 			                 "env_version":          "v1" if env_version == 1 else "v2",
@@ -429,6 +435,7 @@ def main():
 			                 "online_learing_rate":  learn_rate,
 			                 "target_learning_rate": target_update_rate,
 			                 "discount":             gamma,
+							 "start_eps":            initial_eps,
 			                 "eps_decay_type":       eps_type,
 			                 "eps_decay":            eps_decay,
 			                 "iterations":           n_iterations,
@@ -451,7 +458,7 @@ def main():
 
 	# logging.basicConfig(filename=(log_dir / 'train_astro_disposal_multi_dqn_ctce.log'), level=logging.INFO, format='%(name)s %(asctime)s %(levelname)s:\t%(message)s')
 	for game_level in game_levels:
-		log_filename = ('train_astro_disposal_joint_model_%s' % game_level + '_' + now.strftime("%Y%m%d-%H%M%S"))
+		log_filename = ('train_astro_disposal_joint_model_%s_%s' % (game_level, problem_type) + '_' + now.strftime("%Y%m%d-%H%M%S"))
 		logger = logging.getLogger("%s" % game_level)
 		logger.setLevel(logging.INFO)
 		file_handler = logging.FileHandler(log_dir / (log_filename + '.log'))
@@ -500,23 +507,20 @@ def main():
 				model.waste_order = waste_order
 
 			logger.info('Creating DQN and starting train')
-			tensorboard_details[0] = tensorboard_details[0] + '/astro_disposal_' + game_level + '_' + now.strftime("%Y%m%d-%H%M%S")
-			tensorboard_details += ['astro_' + game_level]
+			tracker_panel = 'optimal_' + game_level + '_' + problem_type + '_' + now.strftime("%Y%m%d-%H%M%S")
 			start_it = chkpt_data[game_level]['iteration']
 			start_temp = chkpt_data[game_level]['temp']
 			if args.restart_train and curriculum_model != '':
 				curriculum_model = 'v2_l-%s-checkpoint_ctce.model' % game_level
 			astro_dqn = CentralizedMADQN(n_agents if not env.use_joint_obs else 1, env.action_space[0].n, n_layers, convert_joint_act, nn.relu, layer_sizes, buffer_size, gamma,
-			                             env.action_space, env.observation_space, use_gpu, dueling_dqn, use_ddqn, use_cnn, (env_version == 2), False,
-			                             use_tracker=use_tensorboard, tracker=run, cnn_properties=cnn_properties,
-			                             buffer_data=(args.buffer_smart_add, args.buffer_method))
+			                             env.action_space, env.observation_space, use_gpu, dueling_dqn, use_ddqn, use_cnn, False, cnn_properties=cnn_properties)
 
 			train_astro_model(env, astro_dqn, agent_models, waste_order, n_iterations, max_episode_steps * n_iterations, batch_size, learn_rate,
 			                  target_update_rate, initial_eps, final_eps, eps_type, RNG_SEED, logger, eps_decay, warmup, target_freq, train_freq,
-			                  tensorboard_freq, debug_mode=debug, interactive=INTERACTIVE_SESSION)
+			                  anneal_cool=anneal_temp, debug_mode=debug, use_tracker=True, performance_tracker=run, tracker_panel=tracker_panel, use_frames=use_frames)
 
 			logger.info('Saving model and history list')
-			astro_dqn.save_model(game_level, model_path, logger)
+			astro_dqn.save_model('optimal_' + game_level + '_' + problem_type, model_path, logger)
 
 		except KeyboardInterrupt as ks:
 			logger.info('Caught keyboard interrupt, cleaning up and closing.')
