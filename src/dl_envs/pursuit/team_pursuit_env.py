@@ -205,60 +205,33 @@ class TeamPursuitEnv(PursuitEnv):
 
 		return False
 	
-	def get_rewards(self, field: np.ndarray) -> np.ndarray:
-		
-		# If game ends and there are preys to be caught
-		if self._env_timestep > self._env_timestep and self._n_preys_alive > 0:
-			rewards = [-EVADE_REWARD] * self._n_hunters
-			for agent in self._agents:
-				if self._agents[agent].agent_type == AgentType.PREY:
-					rewards += [EVADE_REWARD]
-			return np.array(rewards)
-		
-		# When all preys are caught, hunters get max reward and preys get max penalty
-		if self._n_preys_alive == 0:
-			rewards = [CATCH_ALL_REWARD] * self._n_hunters
-			for agent in self._agents:
-				if self._agents[agent].agent_type == AgentType.PREY:
-					rewards += [-CATCH_ALL_REWARD]
-			return np.array(rewards)
-		
-		# By default, hunters get a zero or negative reward for moving
-		rewards_hunters = [MOVE_REWARD] * self._n_hunters
-		rewards_preys = []
-		all_hunter_ids = [agent_id for agent_id in self._agents.keys() if self._agents[agent_id].agent_type == AgentType.HUNTER]
-		all_prey_ids = [agent_id for agent_id in self._agents.keys() if self._agents[agent_id].agent_type == AgentType.PREY]
-		for prey in all_prey_ids:
-			if prey in self._prey_alive_ids:
-				prey_pos = self._agents[prey].pos
-				prey_adj = self.adj_pos(prey_pos)
-				n_surround_hunters = sum([self.correct_prey(hunter_id, prey) and self.agents[hunter_id].pos in prey_adj for hunter_id in self._hunter_ids])
-				is_surrounded = n_surround_hunters >= self._n_need_catch
-				# If prey is surrounded, gets a caught penalty and all hunters boxing it get a catching reward
-				if is_surrounded:
-					if self._n_preys_alive == 1:
-						for agent_id in all_hunter_ids:
-							rewards_hunters[all_hunter_ids.index(agent_id)] = CATCH_ALL_REWARD
-						rewards_preys += [-CATCH_ALL_REWARD]
-					else:
-						for agent_id in all_hunter_ids:
-							if self._agents[agent_id].pos in prey_adj and self.correct_prey(agent_id, prey):
-								rewards_hunters[all_hunter_ids.index(agent_id)] = CATCH_REWARD
-						rewards_preys += [-CATCH_REWARD]
-				# If prey is not surrounded, it gets a reward for being free and agents around it get a small reward
-				else:
-					rewards_preys += [-MOVE_REWARD]
-					for agent_id in all_hunter_ids:
-						if self._agents[agent_id].pos in prey_adj and self.correct_prey(agent_id, prey):
-							rewards_hunters[all_hunter_ids.index(agent_id)] = n_surround_hunters * (CATCH_REWARD / self._n_need_catch)
-			# If prey already caught, doesn't get reward
+	def get_rewards(self, field: np.ndarray, captured_preys: List[str]) -> np.ndarray:
+		if self._env_timestep > self._max_timesteps and self._n_preys_alive > 0:
+			return np.array([-self.reward_space.evade] * self._n_hunters +
+			                [self.reward_space.evade] * self._n_preys)
+
+		rewards_hunters = [self.reward_space.move] * self._n_hunters
+		rewards_preys = [0.0] * self._n_preys
+		for prey_idx, prey in enumerate(self._prey_ids):
+			if prey not in self._prey_alive_ids and prey not in captured_preys:
+				continue
+			adjacent = self.adj_pos(self._agents[prey].pos)
+			matching = [hunter for hunter in self._hunter_ids
+			            if self.correct_prey(hunter, prey) and self._agents[hunter].pos in adjacent]
+			if prey in captured_preys:
+				reward = self.reward_space.catch_all if self._n_preys_alive == 0 else self.reward_space.catch
+				rewards_preys[prey_idx] = -reward
 			else:
-				rewards_preys += [0]
-		
+				reward = len(matching) * self.reward_space.touch
+				rewards_preys[prey_idx] = -self.reward_space.move
+			for hunter in matching:
+				rewards_hunters[self._hunter_ids.index(hunter)] += reward
 		return np.array(rewards_hunters + rewards_preys)
 		
 	def reset(self, *, seed: int | None = None, options: dict[str, Any] | None = None) -> tuple[np.ndarray, dict[str, Any]]:
 		_, info = super().reset(seed=seed, options=options)
+		self._n_preys_alive = len(self._prey_alive_ids)
+		info = self.get_info()
 		for key in self._initial_teams.keys():
 			self._teams_comp[key] = self._initial_teams[key].copy()
 			if self._team_objective[key] == -1:

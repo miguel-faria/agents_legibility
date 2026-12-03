@@ -46,7 +46,7 @@ def main():
 	use_cnn = True
 	use_render = True
 	n_hunters = 2
-	n_legible_agents = 1
+	n_legible_agents = 0
 	n_spawn_preys = 7
 	min_preys = 1
 	hunter_ids = ['h%d' % i for i in range(1, n_hunters + 1)]
@@ -97,7 +97,7 @@ def main():
 		obs_space = env.observation_space[0]
 	
 	print('Setup multi-agent DQN')
-	legible_dqn_model = DQNetwork(env.action_space[0].n, n_layers, nn.relu, layer_sizes, gamma, dueling_dqn, use_ddqn, use_cnn, cnn_properties=cnn_properties)
+	# legible_dqn_model = DQNetwork(env.action_space[0].n, n_layers, nn.relu, layer_sizes, gamma, dueling_dqn, use_ddqn, use_cnn, cnn_properties=cnn_properties)
 	optim_dqn_model = DQNetwork(env.action_space[0].n, n_layers, nn.relu, layer_sizes, gamma, dueling_dqn, use_ddqn, use_cnn, cnn_properties=cnn_properties)
 	obs_shape = (0,) if not use_cnn else (*obs_space.shape[1:], obs_space.shape[0])
 	
@@ -114,7 +114,7 @@ def main():
 	np.random.seed(TEST_RNG_SEED + seed_offset)
 	avg_epochs = 0
 	for it in range(n_cycles):
-		legible_dqn_model.load_model(('%d-preys_single_model.model' % n_spawn_preys), legible_model_path, None, obs_shape, False)
+		# legible_dqn_model.load_model(('%d-preys_single_model.model' % n_spawn_preys), legible_model_path, None, obs_shape, False)
 		optim_dqn_model.load_model(('%d-preys_single_model.model' % n_spawn_preys), optimal_model_path, None, obs_shape, False)
 		obs, *_ = env.reset()
 		prey_obs = [env.make_target_grid_obs(prey)[0] for prey in env.prey_alive_ids]
@@ -136,14 +136,15 @@ def main():
 			for a_idx in range(env.n_hunters):
 				
 				if a_idx < n_legible_agents:
-					online_params = legible_dqn_model.online_state.params
+					# online_params = legible_dqn_model.online_state.params
 					# online_params = optim_dqn_model.online_state.params
 					
 					if use_cnn:
 						cnn_obs = obs[a_idx].reshape((1, *obs_shape))
-						q_values = legible_dqn_model.q_network.apply(online_params, cnn_obs)[0]
+						# q_values = legible_dqn_model.q_network.apply(online_params, cnn_obs)[0]
 					else:
-						q_values = legible_dqn_model.q_network.apply(online_params, obs[a_idx])
+						# q_values = legible_dqn_model.q_network.apply(online_params, obs[a_idx])
+						pass
 					
 					print('legible', a_idx, env.hunter_ids[a_idx], q_values)
 					
@@ -181,7 +182,7 @@ def main():
 				preys_left = env.prey_alive_ids.copy()
 				task = preys_left.pop(rng_gen.integers(n_preys_alive))
 				env.target = task
-				legible_dqn_model.load_model(('%d-preys_single_model.model' % n_preys_alive), legible_model_path, None, obs_shape, False)
+				# legible_dqn_model.load_model(('%d-preys_single_model.model' % n_preys_alive), legible_model_path, None, obs_shape, False)
 				optim_dqn_model.load_model(('%d-preys_single_model.model' % n_preys_alive), optimal_model_path, None, obs_shape, False)
 				print('Agents: ' + ', '.join(['%s @ (%d, %d)' % (env.agents[hunter].agent_id, *env.agents[hunter].pos) for hunter in env.hunter_ids]))
 				print('Preys: ' + ', '.join(['%s @ (%d, %d)' % (env.agents[prey].agent_id, *env.agents[prey].pos) for prey in env.prey_alive_ids]))

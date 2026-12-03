@@ -4,9 +4,7 @@ import sys
 import argparse
 import numpy as np
 import flax.linen as nn
-import gymnasium
 import jax
-import json
 import random
 import time
 import logging
@@ -329,6 +327,7 @@ def main():
 	parser.add_argument('--prey-ids', dest='prey_ids', type=str, nargs='+', required=True, help='List with the prey ids in the environment')
 	parser.add_argument('--prey-type', dest='prey_type', type=str, required=True, choices=['idle', 'greedy', 'random'],
 						help='Type of prey in the environment, possible types: idle, greedy or random')
+	parser.add_argument('--max-preys', dest='max_preys', type=int, required=False, default=8, help='Maximum number of preys that can be spawned in the environment')
 	parser.add_argument('--render', dest='use_render', action='store_true', help='Flag that signals the use of the field render while training')
 	parser.add_argument('--steps-episode', dest='max_steps', type=int, required=True, help='Maximum number of steps an episode can to take')
 	parser.add_argument('--catch-reward', dest='catch_reward', type=float, required=False, default=5.0, help='Catch reward for catching a prey')
@@ -376,6 +375,7 @@ def main():
 	# LB-Foraging environment args
 	hunter_ids = args.hunter_ids
 	prey_ids = args.prey_ids
+	max_preys = args.max_preys
 	field_lengths = args.field_lengths
 	max_steps = args.max_steps
 	use_render = args.use_render
@@ -465,7 +465,7 @@ def main():
 	logger.info('Starting Pursuit Legible DQN Train')
 	logger.info('##################################')
 	optim_models = {}
-	model_names = [fname.name for fname in optim_dir.iterdir()]
+	model_names = [fname.name for fname in optim_dir.iterdir() if fname.is_file() and fname.suffix == '.model']
 	target_name = 'prey'
 	model_found = False
 	for name in model_names:
@@ -555,7 +555,7 @@ def main():
 					initial_eps = 1.0
 			elif use_lower_model and n_preys > 1:
 				prev_model_path = model_path.parent.absolute() / 'best'
-				logger.info('Model pahth: ' + str(prev_model_path))
+				logger.info('Model path: ' + str(prev_model_path))
 				if (prev_model_path / ('%d-preys_single_model.model' % max(n_preys - 1, 1))).exists():
 					logger.info('Using model trained with %d foods spawned as a baseline' % max(n_preys - 1, 1))
 					curriculum_model_path = str(prev_model_path / ('%d-preys_single_model.model' % max(n_preys - 1, 1)))
@@ -564,11 +564,11 @@ def main():
 					logger.info('Model with one less prey not found, training from scratch')
 					curriculum_model_path = ''
 					initial_eps = 1.0
-			elif use_higher_model and n_preys < n_preys:
+			elif use_higher_model and n_preys < max_preys:
 				next_model_path = model_path.parent.absolute() / 'best'
-				if (next_model_path / ('%d-preys_single_model.model' % min(n_preys + 1, n_preys))).exists():
-					logger.info('Using model trained with %d foods spawned as a baseline' % min(n_preys + 1, n_preys))
-					curriculum_model_path = str(next_model_path / ('%d-preys_single_model.model' % min(n_preys + 1, n_preys)))
+				if (next_model_path / ('%d-preys_single_model.model' % min(max_preys, n_preys + 1))).exists():
+					logger.info('Using model trained with %d foods spawned as a baseline' % min(max_preys, n_preys + 1))
+					curriculum_model_path = str(next_model_path / ('%d-preys_single_model.model' % min(max_preys, n_preys + 1)))
 				else:
 					logger.info('Model with one more prey not found, training from scratch')
 					curriculum_model_path = ''
@@ -591,6 +591,7 @@ def main():
 
 			logger.info('Saving final model')
 			agent_madqn.save_model(('%d-preys' % n_preys), model_path, logger)
+			agent_madqn.save_checkpoint(('%d-preys' % n_preys), model_path, logger)
 			sys.stdout.flush()
 
 			####################
@@ -672,6 +673,7 @@ def main():
 				logger.info('Updating best model for current loc')
 				Path.mkdir(model_path.parent.absolute() / 'best', parents=True, exist_ok=True)
 				agent_madqn.save_model('%d-preys' % n_preys, model_path.parent.absolute() / 'best', logger)
+				agent_madqn.save_checkpoint('%d-preys' % n_preys, model_path.parent.absolute() / 'best', logger)
 				train_acc = tests_passed / N_TESTS
 
 			wandb_run.finish()

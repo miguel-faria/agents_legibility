@@ -271,8 +271,8 @@ def load_models(logger: logging.Logger, opt_models_dir: Path, leg_models_dir: Pa
                 layer_sizes: List[int], gamma: float, use_cnn: bool, use_dueling: bool, use_ddqn: bool, cnn_shape: Tuple, cnn_properties: List = None) -> Tuple[Dict, Dict]:
 	optim_models = {}
 	leg_models = {}
-	opt_model_names = [fname.name for fname in (opt_models_dir / ('%d-hunters' % n_hunters) / ('%s-prey' % prey_type) / 'best').iterdir()]
-	leg_model_names = [fname.name for fname in (leg_models_dir / ('%d-hunters' % n_hunters) / ('%s-prey' % prey_type) / 'best').iterdir()]
+	opt_model_names = [fname.name for fname in (opt_models_dir / ('%d-hunters' % n_hunters) / ('%s-prey' % prey_type) / 'best').iterdir() if fname.is_file() and fname.suffix == '.model']
+	leg_model_names = [fname.name for fname in (leg_models_dir / ('%d-hunters' % n_hunters) / ('%s-prey' % prey_type) / 'best').iterdir() if fname.is_file() and fname.suffix == '.model']
 	try:
 		# Find the optimal model name for the food location
 		logger.info('Loading optimal model')

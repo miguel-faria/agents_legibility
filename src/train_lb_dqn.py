@@ -156,7 +156,7 @@ def main():
 					'_' + now.strftime("%Y%m%d-%H%M%S"))
 	model_path = (models_dir / 'lb_coop_dqn' / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents) /
 						 ('%d-foods_%d-food-level' % (n_foods_spawn, food_level)) / now.strftime("%Y%m%d-%H%M%S"))
-	with open(data_dir / 'configs' / 'lb_foraging' / 'field_configs.yaml') as file:
+	with open(data_dir / 'configs' / 'layouts' / 'lb_foraging' / 'field_configs.yaml') as file:
 		config_params = yaml.full_load(file)
 		dict_idx = str(field_size[0]) + 'x' + str(field_size[1]) + '_food_locs'
 		if dict_idx in config_params.keys():
@@ -191,7 +191,8 @@ def main():
 		if restart_train:
 			start_cycle = int(restart_info[2])
 			print('Load trained model')
-			agents_dqns.load_models(restart_info[1], model_path.parent.absolute() / restart_info[0])
+			agents_dqns.load_checkpoints(restart_info[1], model_path.parent.absolute() / restart_info[0],
+			                             obs_shape=(n_agents, len(obs_dims)), learning_rate=learn_rate)
 			cycles_range = range(start_cycle, n_cycles)
 			print('Restarting train from cycle %d' % start_cycle)
 		else:
@@ -229,10 +230,12 @@ def main():
 			print('Saving model after cycle %d' % (cycle + 1))
 			Path.mkdir(model_path, parents=True, exist_ok=True)
 			agents_dqns.save_models(('food_%dx%d_cycle_%d' % (loc[0], loc[1], cycle + 1)), model_path)
+			agents_dqns.save_checkpoints(('food_%dx%d_cycle_%d' % (loc[0], loc[1], cycle + 1)), model_path)
 			sys.stdout.flush()
 		
 		print('Saving final model')
 		agents_dqns.save_models(('food_%dx%d' % (loc[0], loc[1])), model_path)
+		agents_dqns.save_checkpoints(('food_%dx%d' % (loc[0], loc[1])), model_path)
 		sys.stdout.flush()
 		
 		print('Testing for location: %dx%d' % (loc[0], loc[1]))

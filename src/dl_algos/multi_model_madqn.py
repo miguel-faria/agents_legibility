@@ -275,9 +275,9 @@ class MultiAgentDQN(object):
 				for a_id in self._agent_ids:
 					self._agent_dqns[a_id].update_target_model(tau)
 	
-	def save_models(self, filename: str, model_dir: Path, logger: logging.Logger) -> None:
+	def save_models(self, filename: str, model_dir: Path, logger: Optional[logging.Logger] = None) -> None:
 		for agent_id in self._agent_ids:
-			self._agent_dqns[agent_id].save_model(filename, model_dir, logger)
+			self._agent_dqns[agent_id].save_model(filename + '_' + agent_id, model_dir, logger, logger is not None)
 	
 	def save_model(self, filename: str, agent_id: str, model_dir: Path, logger: logging.Logger) -> None:
 		self._agent_dqns[agent_id].save_model(filename, model_dir, logger)
@@ -288,3 +288,20 @@ class MultiAgentDQN(object):
 	
 	def load_model(self, filename: str, agent_id: str, model_dir: Path, logger: logging.Logger, obs_shape: tuple) -> None:
 		self._agent_dqns[agent_id].load_model(filename, model_dir, logger, obs_shape)
+
+	def load_model_legacy(self, filename: str, agent_id: str, model_dir: Path, logger: logging.Logger, obs_shape: tuple) -> None:
+		self._agent_dqns[agent_id].load_model_legacy(filename, model_dir, logger, obs_shape)
+
+	def save_checkpoints(self, filename_prefix: str, model_dir: Path) -> None:
+		for agent_id in self._agent_ids:
+			dqn = self._agent_dqns[agent_id]
+			dqn.save_checkpoint(model_dir / (filename_prefix + '_' + agent_id + '.checkpoints'), int(dqn.online_state.step))
+
+	def load_checkpoints(self, filename_prefix: str, model_dir: Path, logger: Optional[logging.Logger] = None,
+	                     obs_shape: Optional[tuple] = None, learning_rate: Optional[float] = None) -> None:
+		for agent_id in self._agent_ids:
+			name = filename_prefix + '_' + agent_id
+			path = model_dir / (name + '.checkpoints')
+			if not path.exists():
+				path = model_dir / (name + '.model')
+			self._agent_dqns[agent_id].load_checkpoint(path, logger, obs_shape, learning_rate=learning_rate)

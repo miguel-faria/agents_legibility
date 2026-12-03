@@ -381,7 +381,7 @@ def main():
 		food_idx = str(n_foods_spawn) + '-food'
 		train_acc = train_performances[field_idx][food_idx]
 	
-	with open(data_dir / 'configs' / 'lb_foraging' / 'field_configs.yaml') as file:
+	with open(data_dir / 'configs' / 'layouts' / 'lb_foraging' / 'field_configs.yaml') as file:
 		config_params = yaml.safe_load(file)
 		dict_idx = str(field_size[0]) + 'x' + str(field_size[1])
 		if dict_idx in config_params['food_locs'].keys():
@@ -470,8 +470,8 @@ def main():
 											   buffer_data=(args.buffer_smart_add, args.buffer_method))
 			if restart_train:
 				logger.info('Load trained model')
-				agent_madqn.load_model(restart_info[1], model_path.parent.absolute() / restart_info[0], logger,
-									   env.observation_space[0].shape if not use_cnn else (1, *env.observation_space[0].shape))
+				agent_madqn.load_checkpoint(restart_info[1], model_path.parent.absolute() / restart_info[0], logger,
+									   obs_space.shape if not use_cnn else (1, *obs_space.shape[1:], obs_space.shape[0]), online_lr)
 			else:
 				logger.info('Starting train')
 			
@@ -516,6 +516,7 @@ def main():
 			env.close()
 			logger.info('Saving final model')
 			agent_madqn.save_model('all_foods', model_path, logger)
+			agent_madqn.save_checkpoint('all_foods', model_path, logger)
 				
 			####################
 			## Testing Model ##
@@ -599,6 +600,7 @@ def main():
 				logger.info('Updating best model for current loc')
 				Path.mkdir(model_path.parent.absolute() / 'best', parents=True, exist_ok=True)
 				agent_madqn.save_model('all_foods', model_path.parent.absolute() / 'best', logger)
+				agent_madqn.save_checkpoint('all_foods', model_path.parent.absolute() / 'best', logger)
 				train_acc = tests_passed / N_TESTS
 			
 			agent_madqn = None

@@ -731,7 +731,7 @@ class ToxicWasteEnvV2(BaseToxicEnv):
 		self._time_penalties = 0.0
 		self._score = 0.0
 		self._door_pos = (-1, 1)
-		obs, info = super().reset(seed=seed, options=options)
+		obs, info = super().reset(seed=seed)
 
 		if self._is_train or self._random_init_pos:
 			valid_pos = list(product(range(self.rows), range(self.cols)))

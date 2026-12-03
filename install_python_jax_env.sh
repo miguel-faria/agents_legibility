@@ -72,7 +72,13 @@ if [ "$env_type" = "conda" ]; then
   source "$HOME"/.bashrc
   source "$conda_home"/etc/profile.d/conda.sh
   mamba activate "$env_name"
+  # Location of the new env, used for the activation hooks (falls back to the default envs dir if activation failed)
+  env_home="$CONDA_PREFIX"
+  if [ -z "$env_home" ] || [ "$(basename "$env_home")" != "$env_name" ]; then
+    env_home="$(conda info --base)"/envs/"$env_name"
+  fi
 
+  echo "Installing base science packages and jax support libraries"
   if [ "$cuda_version" = 11 ]; then
     mamba install -y -c conda-forge numpy==1.24.3 ml_dtypes==0.1.0 scipy matplotlib pandas sympy nose pyyaml termcolor rich scikit-learn opencv
     mamba install -y -c conda-forge stable-baselines3 tensorboard wandb gymnasium pygame
@@ -83,11 +89,17 @@ if [ "$env_type" = "conda" ]; then
     mamba install -y -c conda-forge optax flax
   fi
 
-  python3 -m pip install --upgrade "$jax_version" -f https://storage.googleapis.com/jax-releases/jax_cuda_releases.html
+  echo "Install jax"
+  if [ "$cuda_version" = 13 ]; then
+    python3 -m pip install -U "jax[cuda13]"
+  else
+    python3 -m pip install --upgrade "$jax_version" -f https://storage.googleapis.com/jax-releases/jax_cuda_releases.html
+  fi
   python3 -m pip install gym pyglet==1.5.29
   # pip3 install --upgrade nvidia-cudnn-cu11 nvidia-cufft-cu11 nvidia-cusolver-cu11 nvidia-cusparse-cu11 nvidia-cuda-cupti-cu11 nvidia-cuda-nvcc-cu11 nvidia-cuda-runtime-cu11
 
   if [ "$use_llms" -eq 1 ]; then
+      echo "Installing LLM packages"
       mamba install -y -c huggingface -c conda-forge transformers datasets
       mamba install -y -c conda-forge evaluate accelerate
       mamba install -y -c conda-forge langchain-text-splitters fire google-ai-generativelanguage google-generativeai
@@ -100,8 +112,6 @@ if [ "$env_type" = "conda" ]; then
     echo "alias activateLA=\"conda activate ""$env_name""\""
     echo "alias legible_agents=\"conda activate ""$env_name""; cd ""$script_path""\""
   } >> ~/.bash_aliases
-
-  env_home="$HOME"/miniconda3/envs/"$env_name"
 
   mkdir -p "$env_home"/etc/conda/activate.d/
   mkdir -p "$env_home"/etc/conda/deactivate.d/

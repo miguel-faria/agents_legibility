@@ -7,7 +7,6 @@ import numpy as np
 import flax.linen as nn
 import yaml
 import jax
-import json
 import math
 import logging
 import time
@@ -163,7 +162,7 @@ def train_legible_dqn(env: FoodCOOPLBForaging, dqn_model: LegibleSingleMADQN, nu
 						q_values = dqn_model.agent_dqn.q_network.apply(online_params, obs[a_idx].reshape((1, *cnn_shape)))[0]
 					else:
 						q_values = dqn_model.agent_dqn.q_network.apply(online_params, obs[a_idx])
-					
+
 					if greedy_action:
 						action = q_values.argmax(axis=-1)
 					else:
@@ -277,10 +276,9 @@ def train_legible_dqn(env: FoodCOOPLBForaging, dqn_model: LegibleSingleMADQN, nu
 				avg_loss = []
 
 
-# noinspection DuplicatedCode
-def main():
+def args_parser() -> argparse.Namespace:
 	parser = argparse.ArgumentParser(description='Train DQN for LB Foraging with fixed foods in environment')
-	
+		
 	# Multi-agent DQN params
 	parser.add_argument('--n-agents', dest='n_agents', type=int, required=True, help='Number of agents in the environment')
 	parser.add_argument('--n-leg-agents', dest='n_leg_agents', type=int, default=1, help='Number of legible agents in the environment')
@@ -295,13 +293,13 @@ def main():
 	parser.add_argument('--dueling', dest='dueling_dqn', action='store_true', help='Flag that signals the use of a Dueling DQN architecture')
 	parser.add_argument('--tracker', dest='use_tracker', action='store_true', help='Flag the signals the use of the wandb performance tracker.')
 	parser.add_argument('--reward', dest='leg_reward', type=str, required=True, choices=['simple', 'reward', 'q_vals', 'info'],
-	                    help='Type of legible reward signal to use from amongst:\n\t\'simple\' - use just the objective saliency as reward'
-	                         '\n\t\'reward\' - weight environment reward with objective saliency\n\t\'q_vals\' - weight agent q_vals with objective saliency'
-	                         '\n\t\'info\' - information based legibility by summing environment reward with objective saliency')
+						help='Type of legible reward signal to use from amongst:\n\t\'simple\' - use just the objective saliency as reward'
+								'\n\t\'reward\' - weight environment reward with objective saliency\n\t\'q_vals\' - weight agent q_vals with objective saliency'
+								'\n\t\'info\' - information based legibility by summing environment reward with objective saliency')
 	
 	# Train parameters
 	parser.add_argument('--train-performance', dest='min_train_performance', type=float, default=MIN_TRAIN_PERFORMANCE,
-	                    help='Minimum performance threshold to skip model train')
+						help='Minimum performance threshold to skip model train')
 	parser.add_argument('--iterations', dest='n_iterations', type=int, required=True, help='Number of iterations to run training')
 	parser.add_argument('--batch', dest='batch_size', type=int, required=True, help='Number of samples in each training batch')
 	parser.add_argument('--train-freq', dest='train_freq', type=int, required=True, help='Number of epochs between each training update')
@@ -313,39 +311,39 @@ def main():
 	parser.add_argument('--eps-decay', dest='eps_decay', type=float, required=False, default=0.5, help='Decay rate for the exploration update')
 	parser.add_argument('--legibility-temp', dest='temp', type=float, required=False, default=0.5, help='Temperature parameter for legibility softmax')
 	parser.add_argument('--eps-type', dest='eps_type', type=str, required=False, default='log', choices=['linear', 'exp', 'log', 'epoch'],
-	                    help='Type of exploration rate update to use: linear, exponential (exp), logarithmic (log), epoch based (epoch)')
+						help='Type of exploration rate update to use: linear, exponential (exp), logarithmic (log), epoch based (epoch)')
 	parser.add_argument('--warmup-steps', dest='warmup', type=int, required=False, default=10000, help='Number of epochs to pass before training starts')
 	parser.add_argument('--tensorboard-freq', dest='tensorboard_freq', type=int, required=False, default=1,
-	                    help='Number of epochs between each log in tensorboard. Use only in combination with --tensorboard option')
+						help='Number of epochs between each log in tensorboard. Use only in combination with --tensorboard option')
 	parser.add_argument('--restart', dest='restart_train', action='store_true',
-	                    help='Flag that signals that train is suppose to restart from a previously saved point.')
+						help='Flag that signals that train is suppose to restart from a previously saved point.')
 	parser.add_argument('--restart-info', dest='restart_info', type=str, nargs='+', required=False, default=None,
-	                    help='List with the info required to recover previously saved model and restart from same point: '
-	                         '<model_dirname: str> <model_filename: str> <last_cycle: int> Use only in combination with --restart option')
+						help='List with the info required to recover previously saved model and restart from same point: '
+								'<model_dirname: str> <model_filename: str> <last_cycle: int> Use only in combination with --restart option')
 	parser.add_argument('--debug', dest='debug', action='store_true', help='Flag signalling debug mode for model training')
 	parser.add_argument('--use-opt-vdn', dest='opt_vdn', action='store_true', help='Signal the use of optimal models with a VDN architecture')
 	parser.add_argument('--fraction', dest='fraction', type=str, default='0.5', help='Fraction of JAX memory pre-compilation')
 	parser.add_argument('--train-tags', dest='tags', type=str, nargs='+', required=False, default=None,
-	                    help='List of tags for grouping in weights and biases, empty by default signaling not to train under a specific set of tags')
+						help='List of tags for grouping in weights and biases, empty by default signaling not to train under a specific set of tags')
 	parser.add_argument('--models-dir', dest='models_dir', type=str, default='',
-	                    help='Directory to store trained models and load optimal models, if left blank stored in default location')
+						help='Directory to store trained models and load optimal models, if left blank stored in default location')
 	parser.add_argument('--data-dir', dest='data_dir', type=str, default='',
-	                    help='Directory to retrieve data regarding configs and model performances, if left blank using default location')
+						help='Directory to retrieve data regarding configs and model performances, if left blank using default location')
 	parser.add_argument('--logs-dir', dest='logs_dir', type=str, default='', help='Directory to store logs, if left blank stored in default location')
 	parser.add_argument('--tracker-dir', dest='tracker_dir', type=str, default='', help='Path to the directory to store the tracker data')
 	parser.add_argument('--use-lower-model', dest='use_lower_model', action='store_true',
-	                    help='Flag that signals using curriculum learning using a model with one less food item spawned (when using with only 1 item, defaults to false).')
+						help='Flag that signals using curriculum learning using a model with one less food item spawned (when using with only 1 item, defaults to false).')
 	parser.add_argument('--use-higher-model', dest='use_higher_model', action='store_true',
-	                    help='Flag that signals using curriculum learning using a model with one more food item spawned (when using with only all items, defaults to false).')
+						help='Flag that signals using curriculum learning using a model with one more food item spawned (when using with only all items, defaults to false).')
 	parser.add_argument('--improve-trained-model', dest='improve_trained_model', action='store_true',
 						help='FLag that signals curriculum learning to continue improving previous trained model for the number of food items spawned.')
 	parser.add_argument('--use-general-model', dest='use_general_model', action='store_true',
-	                    help='Flag that signals using curriculum learning using a model as initial weights.')
+						help='Flag that signals using curriculum learning using a model as initial weights.')
 	parser.add_argument('--curriculum-path', dest='curriculum_path', type=str, default='', help='Path to the curriculum model to use.')
 	parser.add_argument('--buffer-smart-add', dest='buffer_smart_add', action='store_true',
-	                    help='Flag denoting the use of smart sample add to experience replay buffer instead of first-in first-out')
+						help='Flag denoting the use of smart sample add to experience replay buffer instead of first-in first-out')
 	parser.add_argument('--buffer-method', dest='buffer_method', type=str, required=False, default='uniform', choices=['uniform', 'weighted'],
-	                    help='Method of deciding how to add new experience samples when replay buffer is full')
+						help='Method of deciding how to add new experience samples when replay buffer is full')
 	
 	# Environment parameters
 	parser.add_argument('--n-players', dest='n_players', type=int, required=True, help='Number of players in the foraging environment')
@@ -358,6 +356,13 @@ def main():
 	parser.add_argument('--n-foods-spawn', dest='n_foods_spawn', type=int, required=True, help='Number of foods to be spawned for training.')
 	parser.add_argument('--no-force-coop', dest='no_force_coop', action='store_true', help='Flag denoting that the agents do not need to pick all items in full cooperation')
 	args = parser.parse_args()
+
+	return args
+
+
+# noinspection DuplicatedCode
+def main():
+	args = args_parser()
 
 	# DQN args
 	n_agents = args.n_agents
@@ -455,7 +460,7 @@ def main():
 		food_idx = str(n_foods_spawn) + '-food'
 		train_acc = train_performances[field_idx][food_idx]
 	
-	with open(data_dir / 'configs' / 'lb_foraging' / 'field_configs.yaml') as config_file:
+	with open(data_dir / 'configs' / 'layouts' / 'lb_foraging' / 'field_configs.yaml') as config_file:
 		config_params = yaml.safe_load(config_file)
 		dict_idx = str(field_size[0]) + 'x' + str(field_size[1])
 		if dict_idx in config_params['food_locs'].keys():
@@ -497,7 +502,7 @@ def main():
 	logger.info('Starting LB Foraging DQN Train')
 	logger.info('##############################')
 	optim_models = {}
-	model_names = [fname.name for fname in optim_dir.iterdir()]
+	model_names = [fname.name for fname in optim_dir.iterdir() if fname.is_file() and fname.suffix == '.model']
 	for loc in food_locs:
 		goal = ''
 		for name in model_names:
@@ -569,8 +574,8 @@ def main():
 				
 				if restart_train:
 					logger.info('Load trained model')
-					agent_madqn.load_model(restart_info[1], model_path.parent.absolute() / restart_info[0], logger,
-					                       env.observation_space[0].shape if not use_cnn else (1, *env.observation_space[0].shape))
+					agent_madqn.load_checkpoint(restart_info[1], model_path.parent.absolute() / restart_info[0], logger,
+					                            obs_space.shape if not use_cnn else (1, *obs_space.shape[1:], obs_space.shape[0]), learn_rate)
 				else:
 					logger.info('Starting train')
 				
@@ -615,6 +620,7 @@ def main():
 				env.close()
 				logger.info('Saving final model')
 				agent_madqn.save_model(('food_%dx%d' % (loc[0], loc[1])), model_path, logger)
+				agent_madqn.save_checkpoint(('food_%dx%d' % (loc[0], loc[1])), model_path, logger)
 				
 				####################
 				## Testing Model ##
@@ -703,6 +709,7 @@ def main():
 					logger.info('Updating best model for current loc')
 					Path.mkdir(model_path.parent.absolute() / 'best', parents=True, exist_ok=True)
 					agent_madqn.save_model(('food_%dx%d' % (loc[0], loc[1])), model_path.parent.absolute() / 'best', logger)
+					agent_madqn.save_checkpoint(('food_%dx%d' % (loc[0], loc[1])), model_path.parent.absolute() / 'best', logger)
 					train_acc['%s, %s' % (loc[0], loc[1])] = tests_passed / N_TESTS
 				
 				agent_madqn = None

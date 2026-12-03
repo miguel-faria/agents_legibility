@@ -368,7 +368,7 @@ def main():
 	log_filename = (('train_pursuit_single%s_%s-prey_dqn_%dx%d-field_%d-hunters_%d-preys' %
 					 ('_vdn' if use_vdn else '', prey_type, field_size[0], field_size[1], n_hunters, n_preys)) +
 					'_' + now.strftime("%Y%m%d-%H%M%S"))
-	model_path = (models_dir / ('pursuit_single%s_dqn' % '_vdn' if use_vdn else '') / ('%dx%d-field' % (field_size[0], field_size[1])) /
+	model_path = (models_dir / ('pursuit_single%s_dqn' % ('_vdn' if use_vdn else '')) / ('%dx%d-field' % (field_size[0], field_size[1])) /
 	              ('%d-hunters' % n_hunters) / ('%s-prey' % prey_type) / now.strftime("%Y%m%d-%H%M%S"))
 	
 	with open(data_dir / 'performances' / 'pursuit' / ('train_performances%s%s.yaml' % ('_' + prey_type, '_vdn' if use_vdn else '')),
@@ -502,6 +502,7 @@ def main():
 			
 			logger.info('Saving final model')
 			dqn_model.save_model(('%d-preys' % n_preys), model_path, logger)
+			dqn_model.save_checkpoint(('%d-preys' % n_preys), model_path, logger)
 			sys.stdout.flush()
 			
 			####################
@@ -577,6 +578,7 @@ def main():
 				logger.info('Updating best model for current loc')
 				Path.mkdir(model_path.parent.absolute() / 'best', parents=True, exist_ok=True)
 				dqn_model.save_model('%d-preys' % n_preys, model_path.parent.absolute() / 'best', logger)
+				dqn_model.save_checkpoint('%d-preys' % n_preys, model_path.parent.absolute() / 'best', logger)
 				train_acc = tests_passed / N_TESTS
 			
 			gc.collect()

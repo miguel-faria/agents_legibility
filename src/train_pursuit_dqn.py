@@ -336,6 +336,7 @@ def main():
 
 	Path.mkdir(model_path, parents=True, exist_ok=True)
 	agents_dqns.save_models(('%d-catch' % n_catch), model_path)
+	agents_dqns.save_checkpoints(('%d-catch' % n_catch), model_path)
 	obs_path = model_path / ('%d-catch.json' % n_catch)
 	with open(obs_path, "w") as of:
 		of.write(json.dumps(history))

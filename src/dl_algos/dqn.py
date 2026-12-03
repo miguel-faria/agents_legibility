@@ -1,6 +1,6 @@
 #! /usr/bin/env python
 import math
-import pathlib
+import warnings
 import flax
 import jax
 import jax.numpy as jnp
@@ -10,7 +10,7 @@ import optax
 import logging
 
 from dl_algos.q_networks import QNetwork, DuelingQNetwork, CNNQNetwork, CNNDuelingQNetwork, MultiObsCNNDuelingQNetwork
-from flax.training.checkpoints import save_checkpoint, restore_checkpoint
+from flax.training import checkpoints
 from flax.training.train_state import TrainState
 from typing import Callable, List, Union, Optional
 from pathlib import Path
@@ -20,6 +20,33 @@ from jax import jit
 from wandb import run
 
 EPS_TYPE = {'linear': 1, 'exp': 2, 'log': 3, 'epoch': 4}
+
+
+def _is_legacy_model(data) -> bool:
+    return isinstance(data, dict) and {'step', 'params', 'opt_state'} <= data.keys()
+
+
+def _check_parameter_shapes(template, params):
+    expected_leaves = jax.tree_util.tree_leaves(template)
+    actual_leaves = jax.tree_util.tree_leaves(params)
+    if len(expected_leaves) != len(actual_leaves) or any(
+        expected.shape != actual.shape for expected, actual in zip(expected_leaves, actual_leaves)
+    ):
+        raise ValueError("Model parameters do not match the network architecture or observation shape")
+
+
+def load_model_parameters(file_path: Path, template):
+    """Load inference parameters, accepting legacy TrainState files with a warning."""
+    data = flax.serialization.msgpack_restore(file_path.read_bytes())
+    if _is_legacy_model(data):
+        warnings.warn(f"Loading legacy TrainState model {file_path}; resave it as an inference model.",
+                      UserWarning, stacklevel=2)
+        data = data['params']
+    if not isinstance(data, dict) or 'params' not in data:
+        raise ValueError(f"{file_path} is not a DQN inference model or legacy TrainState")
+    params = flax.serialization.from_state_dict(template, data)
+    _check_parameter_shapes(template, params)
+    return params
 
 
 class DQNetwork(object):
@@ -97,6 +124,8 @@ class DQNetwork(object):
         self._cnn_layer = cnn_layer
         self._q_network.apply = jax.jit(self._q_network.apply)
         self._dqn_initialized = False
+        self._learning_rate = None
+        self._observation_shape = None
 
     #############################
     ##    GETTERS & SETTERS    ##
@@ -148,23 +177,28 @@ class DQNetwork(object):
     def init_network_states(self, rng_seed: int, obs: np.ndarray, optim_learn_rate: float, file_path: Union[str, Path] = ''):
         key = jax.random.PRNGKey(rng_seed)
         key, q_key = jax.random.split(key, 2)
-        if self._online_state is None:
-            if file_path == '':
-                self._online_state = TrainState.create(
-                    apply_fn=self._q_network.apply,
-                    params=self._q_network.init(q_key, obs),
-                    tx=optax.adam(learning_rate=optim_learn_rate),
-                )
-            else:
-                template = TrainState.create(apply_fn=self._q_network.apply,
-                                             params=self._q_network.init(q_key, obs),
-                                             tx=optax.adam(learning_rate=optim_learn_rate))
-                with open(file_path, "rb") as f:
-                    self._online_state = flax.serialization.from_bytes(template, f.read())
+        if self._online_state is None or not self._dqn_initialized:
+            template_params = self._q_network.init(q_key, obs)
+            params = template_params if self._online_state is None else self._online_state.params
+            _check_parameter_shapes(template_params, params)
+            template = TrainState.create(apply_fn=self._q_network.apply, params=params,
+                                         tx=optax.adam(learning_rate=optim_learn_rate))
+            if file_path:
+                file_path = Path(file_path)
+                data = file_path.read_bytes()
+                if _is_legacy_model(flax.serialization.msgpack_restore(data)):
+                    warnings.warn(f"Loading legacy TrainState {file_path}; its target network is not saved.",
+                                  UserWarning, stacklevel=2)
+                    template = flax.serialization.from_bytes(template, data)
+                else:
+                    params = load_model_parameters(file_path, params)
+                    template = template.replace(params=params)
+                _check_parameter_shapes(template_params, template.params)
+            self._online_state = template
+            self._learning_rate = float(optim_learn_rate)
+            self._observation_shape = tuple(obs.shape)
         if self._target_state_params is None:
-            self._target_state_params = self._q_network.init(q_key, obs)
-            update_target_state_params = optax.incremental_update(self._online_state.params, self._target_state_params, 1.0)
-            self._target_state_params = flax.core.freeze(update_target_state_params)
+            self._target_state_params = flax.core.freeze(self._online_state.params)
         
         self._dqn_initialized = True
     
@@ -245,39 +279,118 @@ class DQNetwork(object):
         actions = q_values.argmax()
         return jax.device_get(actions)
     
+    def save_checkpoint(self, model_dir: Path, epoch: int = 0) -> None:
+        """Save the online training state, target parameters and optimizer configuration."""
+        if not self._dqn_initialized or self._learning_rate is None or self._observation_shape is None:
+            raise RuntimeError("Initialize the DQN for training before saving a checkpoint")
+        payload = {
+            'version': 1, 'online_state': np.frombuffer(flax.serialization.to_bytes(self._online_state), dtype=np.uint8),
+            'target_params': self._target_state_params,
+            'learning_rate': self._learning_rate, 'observation_shape': np.asarray(self._observation_shape),
+            'gamma': self._gamma, 'use_ddqn': self._use_ddqn,
+        }
+        checkpoints.save_checkpoint(ckpt_dir=str(Path(model_dir).resolve()), target=payload, step=epoch, overwrite=True)
+
     def create_checkpoint(self, model_dir: Path, epoch: int = 0) -> None:
-        save_checkpoint(ckpt_dir=model_dir, target=self._online_state, step=epoch)
-    
-    def load_checkpoint(self, ckpt_file: Path, logger: logging.Logger, obs_shape: tuple, epoch: int = -1) -> None:
-        template = TrainState.create(apply_fn=self._q_network.apply,
-                                     params=self._q_network.init(jax.random.PRNGKey(201), jnp.empty(obs_shape, dtype=jnp.float32)),
-                                     tx=optax.adam(learning_rate=0.0))
-        if epoch < 0:
-            if pathlib.Path.is_file(ckpt_file):
-                self._online_state = restore_checkpoint(ckpt_dir=ckpt_file, target=template)
-            else:
-                logger.error('ERROR!! Could not load checkpoint, expected checkpoint file got directory instead')
-        else:
-            if pathlib.Path.is_dir(ckpt_file):
-                self._online_state = restore_checkpoint(ckpt_dir=ckpt_file, target=template, step=epoch)
-            else:
-                logger.error('ERROR!! Could not load checkpoint, expected checkpoint directory got file instead')
-    
+        self.save_checkpoint(model_dir, epoch)
+
+    def load_checkpoint(self, ckpt_file: Path, logger: Optional[logging.Logger] = None,
+                        obs_shape: Optional[tuple] = None, epoch: int = -1,
+                        learning_rate: Optional[float] = None) -> None:
+        """Restore a DQN training checkpoint into an equivalent network architecture."""
+        path = Path(ckpt_file).resolve()
+        if not path.exists():
+            raise FileNotFoundError(f"Checkpoint path does not exist: {path}")
+        if path.is_file() and path.suffix == '.model':
+            if obs_shape is None or learning_rate is None:
+                raise ValueError("Legacy training models require an observation shape and learning rate")
+            data = path.read_bytes()
+            if not _is_legacy_model(flax.serialization.msgpack_restore(data)):
+                raise ValueError(f"{path} contains inference parameters, not a training checkpoint")
+            params = self._q_network.init(jax.random.PRNGKey(201), jnp.zeros(obs_shape, dtype=jnp.float32))
+            template = TrainState.create(apply_fn=self._q_network.apply, params=params,
+                                         tx=optax.adam(learning_rate=learning_rate))
+            restored = flax.serialization.from_bytes(template, data)
+            _check_parameter_shapes(params, restored.params)
+            warnings.warn(f"Loading legacy TrainState {path}; its target network is not saved.",
+                          UserWarning, stacklevel=2)
+            self._online_state = restored
+            self._target_state_params = flax.core.freeze(restored.params)
+            self._dqn_initialized = True
+            self._learning_rate, self._observation_shape = float(learning_rate), tuple(obs_shape)
+            if logger is not None:
+                logger.warning("Legacy model %s has no saved target network; initialized it from the online model", path)
+            return
+        if epoch >= 0 and not path.is_dir():
+            raise ValueError("A checkpoint directory is required when specifying an epoch")
+        resolved = str(path)
+        if path.is_dir() and epoch < 0 and not path.name.startswith('checkpoint_'):
+            resolved = checkpoints.latest_checkpoint(str(path))
+        if resolved is None:
+            raise FileNotFoundError(f"No checkpoint found in {path}")
+        payload = checkpoints.restore_checkpoint(resolved, target=None, step=epoch if epoch >= 0 else None)
+        if not isinstance(payload, dict) or payload.get('version') != 1:
+            raise ValueError(f"{path} is not a supported DQN training checkpoint")
+        shape = tuple(int(x) for x in payload['observation_shape'])
+        if obs_shape is not None and tuple(obs_shape) != shape:
+            raise ValueError(f"Checkpoint observation shape {shape} does not match {obs_shape}")
+        learning_rate = float(payload['learning_rate'])
+        params = self._q_network.init(jax.random.PRNGKey(201), jnp.zeros(shape, dtype=jnp.float32))
+        template = TrainState.create(apply_fn=self._q_network.apply, params=params,
+                                     tx=optax.adam(learning_rate=learning_rate))
+        restored = flax.serialization.from_bytes(template, np.asarray(payload['online_state'], dtype=np.uint8).tobytes())
+        target = flax.serialization.from_state_dict(flax.core.freeze(params), payload['target_params'])
+        _check_parameter_shapes(params, restored.params)
+        _check_parameter_shapes(params, target)
+        self._online_state = restored
+        self._target_state_params = target
+        self._learning_rate, self._observation_shape = learning_rate, shape
+        self._gamma, self._use_ddqn = float(payload['gamma']), bool(payload['use_ddqn'])
+        self._dqn_initialized = True
+        if logger is not None:
+            logger.info("Loaded DQN training checkpoint from %s", path)
+
     def save_model(self, filename: str, model_dir: Path, logger: Optional[logging.Logger], use_logger: bool = True) -> None:
+        if self._online_state is None:
+            raise RuntimeError("Initialize or load the DQN before saving a model")
+        if use_logger and logger is None:
+            raise ValueError("A logger is required when use_logger is True")
         file_path = model_dir / (filename + '.model')
         with open(file_path, "wb") as f:
-            f.write(flax.serialization.to_bytes(self._online_state))
+            f.write(flax.serialization.to_bytes(self._online_state.params))
         if use_logger:
-            logger.info("Loaded model state from file: " + str(file_path))
+            logger.info("Saved model parameters to file: %s", file_path)
     
     def load_model(self, filename: str, model_dir: Path, logger: Optional[logging.Logger], obs_shape: tuple, use_logger: bool = True) -> None:
+        if use_logger and logger is None:
+            raise ValueError("A logger is required when use_logger is True")
+        file_path = model_dir / filename
+        if obs_shape == (0,) and not self._cnn_layer:
+            data = flax.serialization.msgpack_restore(file_path.read_bytes())
+            variables = data['params'] if _is_legacy_model(data) else data
+            obs_shape = (variables['params']['Dense_0']['kernel'].shape[0],)
+        elif self._cnn_layer and len(obs_shape) == 3:
+            obs_shape = (1, *obs_shape)
+        template = self._q_network.init(jax.random.PRNGKey(201), jnp.empty(obs_shape, dtype=jnp.float32))
+        params = load_model_parameters(file_path, template)
+        _check_parameter_shapes(template, params)
+        self._online_state = TrainState.create(apply_fn=self._q_network.apply, params=params, tx=optax.adam(0.0))
+        self._target_state_params = None
+        self._dqn_initialized = False
+        self._learning_rate, self._observation_shape = None, tuple(obs_shape)
+        if use_logger:
+            logger.info("Loaded model parameters from file: %s", file_path)
+
+    def load_model_legacy(self, filename: str, model_dir: Path, logger: Optional[logging.Logger], obs_shape: tuple, use_logger: bool = True) -> None:
         file_path = model_dir / filename
         if use_logger:
-            logger.info("Loading model state from file: " + str(file_path))
+            if logger is None:
+                raise ValueError("A logger is required when use_logger is True")
+            logger.info("Loading model state from file: %s", file_path)
         template = TrainState.create(apply_fn=self._q_network.apply,
                                      params=self._q_network.init(jax.random.PRNGKey(201), jnp.empty(obs_shape, dtype=jnp.float32)),
                                      tx=optax.adam(learning_rate=0.0))
         with open(file_path, "rb") as f:
             self._online_state = flax.serialization.from_bytes(template, f.read())
         if use_logger:
-            logger.info("Loaded model state from file: " + str(file_path))
+            logger.info("Loaded model state from file: %s", file_path)

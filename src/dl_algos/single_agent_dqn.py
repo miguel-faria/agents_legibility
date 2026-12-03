@@ -249,3 +249,14 @@ class SingleAgentDQN(object):
 	
 	def load_model(self, filename: str, model_dir: Path, logger: logging.Logger, obs_shape: tuple) -> None:
 		self._agent_dqn.load_model(filename, model_dir, logger, obs_shape)
+
+	def load_model_legacy(self, filename: str, model_dir: Path, logger: logging.Logger, obs_shape: tuple) -> None:
+		self._agent_dqn.load_model_legacy(filename, model_dir, logger, obs_shape)
+
+	def save_checkpoint(self, model_dir: Path, epoch: int = 0) -> None:
+		self._agent_dqn.save_checkpoint(model_dir, epoch)
+
+	def load_checkpoint(self, ckpt_file: Path, logger: Optional[logging.Logger] = None,
+	                    obs_shape: Optional[tuple] = None, epoch: int = -1,
+	                    learning_rate: Optional[float] = None) -> None:
+		self._agent_dqn.load_checkpoint(ckpt_file, logger, obs_shape, epoch, learning_rate)

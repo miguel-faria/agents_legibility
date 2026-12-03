@@ -12,7 +12,7 @@ import logging
 from flax.training.train_state import TrainState
 from gymnasium.spaces import Space
 from pathlib import Path
-from dl_algos.dqn import DQNetwork, EPS_TYPE
+from dl_algos.dqn import DQNetwork, EPS_TYPE, load_model_parameters
 from dl_utilities.buffers import ReplayBuffer
 from typing import List, Dict, Callable, Tuple, Optional
 from datetime import datetime
@@ -23,6 +23,7 @@ from wandb.wandb_run import Run
 
 # noinspection DuplicatedCode,PyTypeChecker
 class SingleModelMADQN(object):
+	_model_suffix = '_single_model'
 	
 	_n_agents: int
 	_agent_dqn: DQNetwork
@@ -300,6 +301,30 @@ class SingleModelMADQN(object):
 	
 	def load_model(self, filename: str, model_dir: Path, logger: logging.Logger, obs_shape: Tuple) -> None:
 		self._agent_dqn.load_model(filename, model_dir, logger, obs_shape)
+
+	def load_model_legacy(self, filename: str, model_dir: Path, logger: logging.Logger, obs_shape: Tuple) -> None:
+		self._agent_dqn.load_model_legacy(filename, model_dir, logger, obs_shape)
+
+	def save_checkpoint(self, filename: str, model_dir: Path, logger: logging.Logger) -> None:
+		checkpoint_dir = model_dir / (filename + self._model_suffix + '.checkpoints')
+		self._agent_dqn.save_checkpoint(checkpoint_dir, int(self._agent_dqn.online_state.step))
+		logger.info('Saved DQN training checkpoint to %s', checkpoint_dir)
+
+	def load_checkpoint(self, filename: str, model_dir: Path, logger: logging.Logger,
+	                    obs_shape: Tuple, learning_rate: float) -> None:
+		name = filename.removesuffix('.model')
+		names = [name] if name.endswith(self._model_suffix) else [name, name + self._model_suffix]
+		for candidate in names:
+			checkpoint_dir = model_dir / (candidate + '.checkpoints')
+			if checkpoint_dir.is_dir():
+				self._agent_dqn.load_checkpoint(checkpoint_dir, logger, obs_shape)
+				return
+		for candidate in names:
+			legacy_file = model_dir / (candidate + '.model')
+			if legacy_file.is_file():
+				self._agent_dqn.load_checkpoint(legacy_file, logger, obs_shape, learning_rate=learning_rate)
+				return
+		raise FileNotFoundError('No DQN checkpoint or legacy model found for %s in %s' % (filename, model_dir))
 	
 	def get_history_entry(self, obs: np.ndarray, actions: List):
 		
@@ -332,12 +357,13 @@ class LegibleSingleMADQN(SingleModelMADQN):
 		self._optimal_models = {}
 		for goal_id in model_names.keys():
 			file_path = models_dir / model_names[goal_id]
-			obs_shape = (0,) if not use_cnn else (*observation_space.shape[1:], observation_space.shape[0])
+			agent_obs_shape = observation_space.shape[1:] if use_vdn else observation_space.shape
+			obs_shape = agent_obs_shape if not use_cnn else (1, *agent_obs_shape[1:], agent_obs_shape[0])
 			template = TrainState.create(apply_fn=self._agent_dqn.q_network.apply,
 										 params=self._agent_dqn.q_network.init(jax.random.PRNGKey(201), jnp.empty(obs_shape)),
 										 tx=optax.adam(learning_rate=0.0))
-			with open(file_path, "rb") as f:
-				self._optimal_models[goal_id] = flax.serialization.from_bytes(template, f.read())
+			params = load_model_parameters(file_path, template.params)
+			self._optimal_models[goal_id] = template.replace(params=params)
 	
 	########################
 	### Class Properties ###
@@ -567,7 +593,7 @@ class CentralizedMADQN(object):
 	
 	def __init__(self, num_agents: int, action_dim: int, num_layers: int, act_converter: Callable, act_function: Callable, layer_sizes: List[int], buffer_size: int, gamma: float,
 				 action_space: Space, observation_space: Space, use_gpu: bool, dueling_dqn: bool = False, use_ddqn: bool = False, use_cnn: bool = False,
-				 handle_timeout: bool = False, cnn_properties: List[int] = None):
+				 handle_timeout: bool = False, cnn_properties: List[int] = None, buffer_data: tuple = (False, '')):
 		
 		self._num_agents = num_agents
 		self._joint_action_converter = act_converter
@@ -710,10 +736,34 @@ class CentralizedMADQN(object):
 		return loss
 	
 	def save_model(self, filename: str, model_dir: Path, logger: logging.Logger) -> None:
-		self._agent_dqn.save_model(filename + '_ctce', model_dir, logger)
+		self._madqn.save_model(filename + '_ctce', model_dir, logger)
 	
 	def load_model(self, filename: str, model_dir: Path, logger: logging.Logger, obs_shape: Tuple) -> None:
-		self._agent_dqn.load_model(filename, model_dir, logger, obs_shape)
+		self._madqn.load_model(filename, model_dir, logger, obs_shape)
+
+	def load_model_legacy(self, filename: str, model_dir: Path, logger: logging.Logger, obs_shape: Tuple) -> None:
+		self._madqn.load_model_legacy(filename, model_dir, logger, obs_shape)
+
+	def save_checkpoint(self, filename: str, model_dir: Path, logger: logging.Logger) -> None:
+		path = model_dir / (filename + '_ctce.checkpoints')
+		self._madqn.save_checkpoint(path, int(self._madqn.online_state.step))
+		logger.info('Saved DQN training checkpoint to %s', path)
+
+	def load_checkpoint(self, filename: str, model_dir: Path, logger: logging.Logger,
+	                    obs_shape: Tuple, learning_rate: float) -> None:
+		name = filename.removesuffix('.model')
+		names = [name] if name.endswith('_ctce') else [name, name + '_ctce']
+		for candidate in names:
+			path = model_dir / (candidate + '.checkpoints')
+			if path.is_dir():
+				self._madqn.load_checkpoint(path, logger, obs_shape)
+				return
+		for candidate in names:
+			path = model_dir / (candidate + '.model')
+			if path.is_file():
+				self._madqn.load_checkpoint(path, logger, obs_shape, learning_rate=learning_rate)
+				return
+		raise FileNotFoundError('No DQN checkpoint or legacy model found for %s in %s' % (filename, model_dir))
 	
 	def get_history_entry(self, obs: np.ndarray, actions: List):
 		
@@ -725,6 +775,7 @@ class CentralizedMADQN(object):
 	
 
 class MultiEnvSingleMADQN(SingleModelMADQN):
+	_model_suffix = '_single_model_multi_envs'
 	_n_envs: int
 	
 	def __init__(self, num_agents: int, num_envs: int, action_dim: int, num_layers: int, act_function: Callable, layer_sizes: List[int], buffer_size: int, gamma: float,

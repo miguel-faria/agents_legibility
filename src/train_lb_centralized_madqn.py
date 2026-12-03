@@ -176,7 +176,7 @@ def main():
 		food_idx = str(n_foods_spawn) + '-food'
 		train_acc = train_performances[field_idx][food_idx]
 	
-	with open(data_dir / 'configs' / 'lb_foraging' / 'field_configs.yaml') as file:
+	with open(data_dir / 'configs' / 'layouts' / 'lb_foraging' / 'field_configs.yaml') as file:
 		config_params = yaml.safe_load(file)
 		dict_idx = str(field_size[0]) + 'x' + str(field_size[1])
 		if dict_idx in config_params['food_locs'].keys():
@@ -230,7 +230,8 @@ def main():
 		if restart_train:
 			start_cycle = int(restart_info[2])
 			logger.info('Load trained model')
-			madqn.load_model(restart_info[1], model_path.parent.absolute() / restart_info[0])
+			restart_shape = (1, *obs_space.shape) if isinstance(env.observation_space, MultiBinary) else (1, n_agents, *obs_space.shape)
+			madqn.load_checkpoint(restart_info[1], model_path.parent.absolute() / restart_info[0], logger, restart_shape, learn_rate)
 			cycles_range = range(start_cycle, n_cycles)
 			logger.info('Restarting train from cycle %d' % start_cycle)
 		else:
@@ -269,10 +270,12 @@ def main():
 				logger.info('Saving model after cycle %d' % (cycle + 1))
 				Path.mkdir(model_path, parents=True, exist_ok=True)
 				madqn.save_model(('food_%dx%d_cycle_%d' % (loc[0], loc[1], cycle + 1)), model_path, logger)
+				madqn.save_checkpoint(('food_%dx%d_cycle_%d' % (loc[0], loc[1], cycle + 1)), model_path, logger)
 				sys.stdout.flush()
 
 		logger.info('Saving final model')
 		madqn.save_model(('food_%dx%d' % (loc[0], loc[1])), model_path, logger)
+		madqn.save_checkpoint(('food_%dx%d' % (loc[0], loc[1])), model_path, logger)
 		sys.stdout.flush()
 
 		logger.info('Testing for location: %dx%d' % (loc[0], loc[1]))
