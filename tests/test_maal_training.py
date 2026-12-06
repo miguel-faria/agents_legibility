@@ -8,7 +8,7 @@ from scripts.maal_training import parser
 from scripts import train_maal_lb_foraging, train_maal_pursuit
 from dl_algos.ctde_policies import DQNPolicy, PPOPolicy
 from dl_algos.maal import BayesianInference, RNNInference
-from train_maal import ForagingAdapter, PursuitAdapter, action_likelihoods
+from trainers.train_maal import ForagingAdapter, PursuitAdapter, action_likelihoods
 from dl_envs.lb_foraging.lb_foraging_coop import FoodCOOPLBForaging
 from dl_envs.pursuit.pursuit_env import Action
 from dl_envs.pursuit.team_pursuit_env import TeamPursuitEnv

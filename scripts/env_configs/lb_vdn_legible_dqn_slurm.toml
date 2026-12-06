@@ -1,0 +1,62 @@
+# DQN model configuration parameters
+[DQN]
+N_AGENTS = 2
+N_LEG_AGENTS = 1
+ARCHITECTURE = "v3"
+BUFFER_SIZE = 2000
+GAMMA = 0.95
+BETA = 0.9
+TEMP = 0.1
+LEG_REWARD = "info"
+USE_DUELING = true
+USE_DDQN = true
+USE_CNN = true
+USE_VDN = true
+OPT_VDN = true
+BUFFER_METHOD = "uniform"
+BUFFER_SMART_ADD = false
+
+# Training configuration parameters
+[TRAIN]
+ITERATIONS = 5000
+BATCH_SIZE = 32
+TRAIN_FREQ = 1
+TARGET_FREQ = 10
+ONLINE_LR = 0.001
+TARGET_LR = 0.1
+START_EPS = 1.0
+FINAL_EPS = 0.05
+EPS_DECAY = 0.07
+EPS_TYPE = "log"
+USE_GPU = true
+USE_TRACKER = true
+RESTART = false
+DEBUG = false
+RESTART_INFO = ["20230724-171745", "food_5x4_cycle_2", "2"]
+PRECOMP_FRAC = 0.3
+VERSION = "v2"
+# An empty list uses the trainer's default seed.
+SEEDS = []
+WARMUP = 800
+USE_SHELL = false
+DATA_DIR = "/mnt/data-artemis/miguelfaria/deep_rl/data"
+TRACKER_DIR = ""
+LOGS_DIR = "/mnt/scratch-artemis/miguelfaria/logs/lb-foraging"
+MODELS_DIR = "/mnt/data-artemis/miguelfaria/deep_rl/models"
+# An empty string uses the trainer's default threshold.
+TRAIN_THRESH = ""
+USE_LOWER_CURRICULUM = false
+USE_HIGHER_CURRICULUM = true
+IMPROVE_TRAINED_MODEL = false
+
+# LB Foraging environment configuration parameters
+[ENV]
+N_PLAYERS = 2
+N_FOODS = 8
+FIELD_LEN = 15
+EPISODE_STEPS = 800
+PLAYER_LEVEL = 1
+FOOD_LVL = 2
+USE_RENDER = false
+LIMITS = [1, 8]
+NO_FORCE_COOP = false
