@@ -89,10 +89,13 @@ Legible agents are trained **on top of optimal agents**, so training always happ
 Every run is launched from the repository root through the launchers in `scripts/`. Each launcher loops over a range
 of objective counts (`--limits MIN MAX`) and calls the corresponding `src/train_*.py` script once per value.
 Hyper-parameters not exposed as command-line options (number of agents, architecture, gamma, dueling/DDQN/VDN/CNN,
-`USE_GPU`, experiment tracking, etc.) are constants at the top of each launcher – edit them there.
-Run any launcher with `--help` for the full list of options and defaults.
+`USE_GPU`, experiment tracking, etc.) are constants at the top of most launchers. The optimal and legible
+LB-Foraging DQN launchers instead read these settings from TOML files, as described below.
+Run any launcher with `--help` for its options.
 
 Common launcher options:
+
+The following options apply to the other launchers; use the corresponding TOML settings for LB-Foraging DQN.
 
 | Option | Meaning |
 |--------|---------|
@@ -117,20 +120,26 @@ Weights & Biases (`wandb.init(..., entity='miguel-faria')`). Either run `wandb l
 ## Training in LB-Foraging
 
 Two players (level 1) must cooperatively collect food items (level 2) placed at the fixed locations defined in
-`data/configs/layouts/lb_foraging/field_configs.yaml`. Each objective is a food location; `--limits` controls how many
-food items are spawned simultaneously. By default all foods require both players (full cooperation); pass
-`--no-force-coop` for the *mixed* collaboration scenario (requires `--version v2` or `v3`).
+`data/configs/layouts/lb_foraging/field_configs.yaml`. Each objective is a food location; `LIMITS` controls how many
+food items are spawned simultaneously for optimal DQN training. By default all foods require both players (full
+cooperation); set `NO_FORCE_COOP=true` for the *mixed* collaboration scenario (requires `VERSION=v2` or `v3`).
 
 ### 1. Optimal agents
 
 ```bash
-python scripts/run_train_lb_vdn_single_dqn.py --field-len 8 --iterations 600 --episode-steps 800 \
-       --limits 1 8 --version v2 --eps-type log --eps-decay 0.175 --use-lower-curriculum
+python scripts/run_train_lb_vdn_single_dqn.py --config scripts/env_configs/lb_vdn_single_dqn.toml
 ```
 
-`--version` selects the training script: `v1` → `src/train_lb_single_dqn.py` (food configuration changes in cycles),
-`v2` → `src/train_lb_single_dqn_v2.py` (one model per food location, configuration changes every iteration),
-`v3` → `src/train_lb_single_dqn_v3.py` (one model for all food locations).
+Each supplied file must define every setting in the `[DQN]`, `[TRAIN]` and `[ENV]` tables. Use
+`scripts/env_configs/lb_vdn_single_dqn.toml` as an example to copy and edit; no configuration is loaded implicitly.
+Use TOML strings, numbers, `true`/`false` booleans and arrays (e.g. `LIMITS = [1, 8]`). `WARMUP` is independent
+of `EPISODE_STEPS`; update both if needed. `SEEDS` is passed to the trainer.
+Set `TRAIN_THRESH` to a number to override the trainer's default, or `""` to use that default. The launcher
+requires Python 3.11 or newer for `tomllib`. TOML strings do not expand environment variables.
+
+`VERSION` selects the training script: `v1` → `src/trainers/train_lb_single_dqn.py` (food configuration changes in cycles),
+`v2` → `src/trainers/train_lb_single_dqn_v2.py` (one model per food location, configuration changes every iteration),
+`v3` → `src/trainers/train_lb_single_dqn_v3.py` (one model for all food locations).
 
 Models are saved to
 
@@ -147,12 +156,17 @@ and the best performances are recorded in `data/performances/lb_foraging/train_p
 Once `best/` contains the optimal models for the same field size, number of foods and cooperation mode:
 
 ```bash
-python scripts/run_train_lb_vdn_legible_dqn.py --field-len 8 --iterations 600 --episode-steps 800 \
-       --limits 1 8 --version v2 --legible-reward info --eps-type log --eps-decay 0.175 --use-lower-curriculum
+python scripts/run_train_lb_vdn_legible_dqn.py --config scripts/env_configs/lb_vdn_legible_dqn_local.toml
 ```
 
-`--version v1` uses `src/train_lb_legible_dqn.py` (only for optimal models trained with `v1`), `v2` uses
-`src/train_lb_legible_dqn_v2.py`. One of the two agents is legible (`N_LEG_AGENTS` in the launcher). Models are saved
+The legible launcher requires a complete TOML file with `[DQN]`, `[TRAIN]` and `[ENV]` tables, just like the optimal
+launcher. The provided local and Slurm files preserve the former wrapper's respective settings. Set `SEEDS = []` to use
+the trainer's default seed, or provide a list of integers. `TRAIN_THRESH = ""` uses the trainer's default threshold.
+For one food, the launcher retains the original `log` epsilon schedule with decay `0.175`, regardless of the configured
+`EPS_TYPE` and `EPS_DECAY`.
+
+`VERSION = "v1"` uses `src/trainers/train_lb_legible_dqn.py` (only for optimal models trained with `v1`), `"v2"` uses
+`src/trainers/train_lb_legible_dqn_v2.py`. One of the two agents is legible (`N_LEG_AGENTS` in `[DQN]`). Models are saved
 to `models/lb_coop[_mixed]_legible_vdn_dqn/<F>x<F>-field/2-agents/<N>-foods_2-food-level/{<timestamp>,best}/` and
 performances to `data/performances/lb_foraging/train_legible_vdn_performances_2a[_mixed].yaml`.
 
@@ -198,8 +212,13 @@ Each launcher has a Slurm wrapper:
 | Pursuit | `scripts/run_train_pursuit_single_vdn_slurm_conda.sh` | `scripts/run_train_pursuit_legible_vdn_slurm_conda.sh` |
 
 Adapt the `#SBATCH` header (partition, QoS, GPU type, time, mail address), the environment name and the
-host-specific paths passed to `--models-dir`, `--data-dir` and `--logs-dir`, then submit with
+host-specific paths passed to `--models-dir`, `--data-dir` and `--logs-dir` (or, for LB DQN, in
+`scripts/env_configs/lb_vdn_single_dqn_slurm.toml` and `scripts/env_configs/lb_vdn_legible_dqn_slurm.toml`), then submit with
 `sbatch scripts/<wrapper>.sh`.
+
+On supported hosts, `bash scripts/slurm_train_launcher.sh {lb_foraging|pursuit} {optimal|legible}`
+selects the wrapper and applies the host-specific GPU, time, QoS and partition settings.
+For example, `bash scripts/slurm_train_launcher.sh lb_foraging legible` submits LB-Foraging legible training.
 
 ## Evaluation
 
@@ -355,10 +374,10 @@ MAAL's separate actor files remain inference-only and are not MAAL training chec
 
 ## Multiagent Active Legibility (MAAL)
 
-`src/dl_algos/maal.py` provides MAAL with centralized training and decentralized actors. Each actor chooses actions
-from only its own flattened observation, one-hot goal, and its beliefs about other agents' goals. The training runner
-collects joint transitions and computes the centralized legibility reward. Beliefs start uniformly each episode;
-perceived beliefs are combined using the paper's weighted softmax. The shaped reward adds
+`src/dl_algos/maal.py` provides MAAL with centralized training and decentralized actors. Each actor chooses actions from its own flattened observation, one-hot goal, and a weighted aggregation of incoming
+beliefs about its goal. The training runner collects joint transitions and computes the centralized legibility reward.
+Beliefs start uniformly each episode; beliefs from multiple observers are combined using the paper's weighted softmax.
+The shaped reward adds
 `beta * (log(p_after) - log(p_before))` for the true goal.
 
 ```python
@@ -378,10 +397,11 @@ episode_returns = maal.run_episode(env, goals=[0, 1], max_steps=200, training=Tr
 Choose `policy="dqn"` for VDN-style DQN (the repository's JAX/Flax `DQNetwork` models trained with a joint
 value-decomposition loss), or `policy="ppo"` for MAPPO-style PPO (local Flax actors trained with a centralized
 value critic). Pass algorithm-specific
-settings in `policy_kwargs`. For decentralized deployment, export each local actor with
+settings in `policy_kwargs`. DQN actors are trained with a VDN joint-value loss; PPO actors share a centralized value critic. For
+decentralized deployment, export each local actor with
 `maal.export_agent_policy(agent_id)` and call its `act(local_policy_input)` method. The input concatenates the flattened
-local observation, the one-hot goal, and belief distributions for the other agents in ascending agent-index order.
-The agent must maintain those beliefs locally from its own observations and the observable actions of its teammates.
+local observation, the one-hot goal, and the aggregated belief distribution about that agent. The observer maintains
+pairwise beliefs from observations and teammate actions.
 For action selection through the MAAL instance, use `maal.act_agent(agent_id, observation, goal, beliefs_about_others)`.
 Exported actors default to deterministic actions; pass `deterministic=False` and a `seed` for stochastic actions (and
 `epsilon` for DQN exploration). The `run_episode` method is the centralized training/evaluation harness and expects a
@@ -389,7 +409,7 @@ Gymnasium-style joint-action environment with a two-value `reset()` result, a fi
 termination flags. Rewards can be scalar or one value per agent.
 
 Alternatively, `RNNInference` uses a trainable Flax LSTM. Provide a `GoalLSTM`, an encoder mapping the observer's
-next observation and observed subject action into a feature vector, and optionally `seed`, `learning_rate`, or an Optax
+current observation and observed subject action into a feature vector, and optionally `seed`, `learning_rate`, or an Optax
 `optimizer` when constructing `RNNInference`. Call `train_batch(sequences, goals)` on labeled sequences before using
 it for inference. Its pair-specific sequence histories are reset at each episode. Bayesian inference requires an
 application-provided likelihood model; impossible evidence raises `ValueError`. Previously saved PyTorch policy and
@@ -411,16 +431,17 @@ pursuit. The original options `--episodes`, `--max-steps`, `--size`, `--agents`,
 available as aliases; use `--help` for defaults. They sample one shared team goal each episode before resetting the
 environment. Foraging uses `FoodCOOPLBForaging` with all food present and requires all players to load a food.
 Pursuit uses `TeamPursuitEnv`, stationary prey, and ends an episode when the assigned prey is caught; at most
-four hunters can participate in a capture. These examples use full-field visibility: each actor receives ordered
-positions of all agents followed by ordered candidate-goal positions, with absent goals encoded as `(-1, -1)`.
+four hunters can participate in a capture. These examples use full-field visibility: foraging observations list
+candidate-food positions before player positions, while pursuit observations list hunter positions before prey
+positions. Absent prey are encoded as `(-1, -1)`.
 The shared observation excludes the objective; each actor receives its own goal separately. Candidate goals
 correspond to the saved `food_positions` for foraging and to prey indices for pursuit.
 
-The Bayesian option uses a Boltzmann goal-directed movement heuristic based on the observable pre-action positions,
+The Bayesian option uses a Boltzmann goal-directed movement heuristic based on observable positions and actions,
 not the true goal or the learned policy's exact likelihood. The RNN starts untrained and learns from labeled
 observer/subject histories after each training episode; its early beliefs are therefore not pretrained. Its features
-are the next observation, one-hot observed action, and one-hot subject index. Both modes observe teammate actions.
-Training prints shaped returns and saves local actor parameters plus `metadata.json` under `--models-dir` (default
+are the flattened current observation, one-hot observed action, and one-hot subject index. Both modes observe teammate
+actions. Training prints shaped returns and saves local actor parameters plus `metadata.json` under `--models-dir` (default
 `models/maal_lb_foraging` or `models/maal_pursuit`). RNN inference parameters are also saved as
 `inference.msgpack`. These are deployment weights, not resumable training checkpoints: optimizer state, replay buffer,
 critic, and RNG state are not saved. Running again with the same output path overwrites the corresponding files.
@@ -430,15 +451,20 @@ To restore a local actor, using its metadata and the same observation/goal/belie
 ```python
 import json
 from pathlib import Path
-import flax.linen as nn
+import numpy as np
 from flax import serialization
-from dl_algos.ctde_policies import LocalDiscretePolicy
+import jax.numpy as jnp
+from dl_algos.ctde_policies import LocalActorNetwork, LocalDiscretePolicy
 from dl_algos.q_networks import QNetwork
 
 path = Path("models/maal_lb_foraging")
 metadata = json.loads((path / "metadata.json").read_text())
 sizes = metadata["actor_hidden_sizes"]
-network = QNetwork(metadata["action_dim"], len(sizes), sizes, nn.relu)
+network = (
+    QNetwork(metadata["action_dim"], len(sizes), sizes, jnp.tanh)
+    if metadata["policy"] == "dqn"
+    else LocalActorNetwork(metadata["action_dim"], tuple(sizes))
+)
 params = serialization.msgpack_restore((path / "actor_0.msgpack").read_bytes())
 actor = LocalDiscretePolicy(network, params, metadata["action_dim"], metadata["input_size"], metadata["policy"])
 # actor.act(np.concatenate([observation, one_hot_goal, other_agent_beliefs]))

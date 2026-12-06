@@ -6,12 +6,8 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
 #SBATCH --ntasks-per-node=1
-#SBATCH --gres=gpu:1
-#SBATCH --time=5-00:00:00
-#SBATCH --mem=4G
-#SBATCH --qos=gpu-long
+#SBATCH --mem=8G
 #SBATCH --output="job-%x-%j.out"
-#SBATCH --partition=a6000
 
 date;hostname;pwd
 
@@ -38,9 +34,9 @@ fi
 
 source "$conda_dir"/bin/activate drl_env
 if [ "$HOSTNAME" = "artemis" ] || [ "$HOSTNAME" = "poseidon" ] ; then
-  python "$script_path"/run_train_lb_vdn_single_dqn.py --field-len 20 --batch-size 64 --buffer-size 2500 --iterations 5000 --episode-steps 1000 --limits 1 7 --eps-type log --start-epsh 0.5 --eps-decay 0.09 --use-higher-curriculum --train-thresh 0.9 --version v2 --logs-dir /mnt/scratch-artemis/miguelfaria/logs/lb-foraging --models-dir /mnt/data-artemis/miguelfaria/deep_rl/models --data-dir /mnt/data-artemis/miguelfaria/deep_rl/data
+  python "$script_path"/run_train_lb_vdn_single_dqn.py --config "$script_path"/env_configs/lb_vdn_single_dqn_slurm.toml
 else
-  python "$script_path"/run_train_lb_vdn_single_dqn.py --field-len 8 --batch-size 64 --buffer-size 5000 --iterations 20000 --episode-steps 600 --limits 8 8 --eps-type linear --eps-decay 0.2 --online-lr 0.00005 --use-higher-curriculum --train-thresh 0.9 --version v3 --no-force-coop
+  python "$script_path"/run_train_lb_vdn_single_dqn.py --config "$script_path"/env_configs/lb_vdn_single_dqn.toml
 fi
 
 conda deactivate

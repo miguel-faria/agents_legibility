@@ -7,7 +7,7 @@ import argparse
 from pathlib import Path
 
 
-src_dir = Path(__file__).parent.absolute().parent.absolute() / 'src'
+trainers_dir = Path(__file__).parent.absolute().parent.absolute() / 'src' / 'trainers'
 log_dir = Path(__file__).parent.absolute().parent.absolute() / 'logs' / 'pursuit'
 USE_SHELL = False
 
@@ -137,7 +137,7 @@ for i in (reversed(range(limits[0], limits[1] + 1)) if use_higher_model else ran
 			 (" --use-general-model --curriculum-path %s" % curriculum_path if use_general_model else "") + (" --improve-trained-model" if improve_trained_model else '') +
 			 (" --tracker-dir %s" % tracker_logs if tracker_logs != '' else "") + (" --train-performance %f" % train_thresh if train_thresh is not None else ""))
 
-	command = "python " + str(src_dir / 'train_pursuit_single_dqn.py') + args
+	command = "python " + str(trainers_dir / 'train_pursuit_single_dqn.py') + args
 	if not USE_SHELL:
 		command = shlex.split(command)
 		
