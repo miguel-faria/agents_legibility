@@ -37,7 +37,7 @@ case "$host" in
   artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*)
     sbatch --gres=gpu:1 --time=5-00:00:00 --qos=gpu-long --partition=a6000 "$script_dir/$job_script"
     ;;
-  a0[1-7]|a0[1-7]-*)
+  a0[1-7]|slurm|a0[1-7]-*|slurm-*)
     sbatch --gres=gpu:1 --time=3-00:00:00 --qos=bear --partition=gaips_phd "$script_dir/$job_script"
     ;;
   *)
