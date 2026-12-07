@@ -36,7 +36,18 @@ case "$host" in
     ;;
 esac
 
-source "$conda_dir"/bin/activate drl_env
+case "$host" in
+  artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*)
+    source "$conda_dir"/bin/activate drl_env
+    ;;
+  a0[1-7]|slurm|a0[1-7]-*|slurm-*)
+    source "$conda_dir"/bin/activate agents_env
+    ;;
+  *)
+    source "$conda_dir"/bin/activate drl_env
+    ;;
+esac
+
 case "$host" in
   artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*|a0[1-7]|slurm|a0[1-7]-*|slurm-*)
     python "$script_path"/run_train_lb_vdn_legible_dqn.py --config "$script_path"/env_configs/lb_vdn_legible_dqn_slurm.toml
