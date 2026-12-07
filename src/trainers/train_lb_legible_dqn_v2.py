@@ -444,6 +444,9 @@ def main():
 	log_dir = Path(args.logs_dir) if args.logs_dir != '' else home_dir / 'logs'
 	data_dir = Path(args.data_dir) if args.data_dir != '' else home_dir / 'data'
 	models_dir = Path(args.models_dir) if args.models_dir != '' else home_dir / 'models'
+	Path.mkdir(models_dir, parents=True, exist_ok=True)
+	Path.mkdir(log_dir, parents=True, exist_ok=True)
+	Path.mkdir(data_dir, parents=True, exist_ok=True)
 	if tracker_dir == '':
 		tracker_dir = log_dir
 	start_time = now.strftime("%Y%m%d-%H%M%S")
