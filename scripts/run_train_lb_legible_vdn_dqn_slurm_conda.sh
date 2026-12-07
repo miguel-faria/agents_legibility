@@ -6,12 +6,9 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
 #SBATCH --ntasks-per-node=1
-#SBATCH --gres=gpu:1
-#SBATCH --time=5-00:00:00
-#SBATCH --mem=4G
-#SBATCH --qos=gpu-long
+#SBATCH --mem=8G
 #SBATCH --output="job-%x-%j.out"
-#SBATCH --partition=a6000
+
 date;hostname;pwd
 
 if [ -n "${SLURM_JOB_ID:-}" ] ; then
@@ -25,22 +22,29 @@ fi
 
 #module load python cuda
 export XLA_PYTHON_CLIENT_MEM_FRACTION=0.3
-if [ "$HOSTNAME" = "artemis" ] || [ "$HOSTNAME" = "poseidon" ] ; then
-  if [ -z "$CONDA_PREFIX_1" ] ; then
-    conda_dir="$CONDA_PREFIX"
-  else
-    conda_dir="$CONDA_PREFIX_1"
-  fi
-else
-  conda_dir="$CONDA_HOME"
-fi
+host="$(hostname -s)"
+case "$host" in
+  artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*|a0[1-7]|slurm|a0[1-7]-*|slurm-*)
+    if [ -z "$CONDA_PREFIX_1" ] ; then
+      conda_dir="$CONDA_PREFIX"
+    else
+      conda_dir="$CONDA_PREFIX_1"
+    fi
+    ;;
+  *)
+    conda_dir="$CONDA_HOME"
+    ;;
+esac
 
 source "$conda_dir"/bin/activate drl_env
-if [ "$HOSTNAME" = "artemis" ] || [ "$HOSTNAME" = "poseidon" ] ; then
-  python "$script_path"/run_train_lb_vdn_legible_dqn.py --config "$script_path"/env_configs/lb_vdn_legible_dqn_slurm.toml
-else
-  python "$script_path"/run_train_lb_vdn_legible_dqn.py --config "$script_path"/env_configs/lb_vdn_legible_dqn_local.toml
-fi
+case "$host" in
+  artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*|a0[1-7]|slurm|a0[1-7]-*|slurm-*)
+    python "$script_path"/run_train_lb_vdn_legible_dqn.py --config "$script_path"/env_configs/lb_vdn_legible_dqn_slurm.toml
+    ;;
+  *)
+    python "$script_path"/run_train_lb_vdn_legible_dqn.py --config "$script_path"/env_configs/lb_vdn_legible_dqn_local.toml
+    ;;
+esac
 
 conda deactivate
 date

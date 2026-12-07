@@ -2,7 +2,7 @@
 
 #SBATCH --mail-type=BEGIN,END,FAIL         # Mail events (NONE, BEGIN, END, FAIL, ALL)
 #SBATCH --mail-user=miguel.faria@tecnico.ulisboa.pt
-#SBATCH --job-name=train_lb_foraging_vdn
+#SBATCH --job-name=train_lb_foraging_vdn_optimal
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
 #SBATCH --ntasks-per-node=1
@@ -22,22 +22,29 @@ fi
 
 #module load python cuda
 export XLA_PYTHON_CLIENT_MEM_FRACTION=0.3
-if [ "$HOSTNAME" = "artemis" ] || [ "$HOSTNAME" = "poseidon" ] ; then
-  if [ -z "$CONDA_PREFIX_1" ] ; then
-    conda_dir="$CONDA_PREFIX"
-  else
-    conda_dir="$CONDA_PREFIX_1"
-  fi
-else
-  conda_dir="$CONDA_HOME"
-fi
+host="$(hostname -s)"
+case "$host" in
+  artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*|a0[1-7]|slurm|a0[1-7]-*|slurm-*)
+    if [ -z "$CONDA_PREFIX_1" ] ; then
+      conda_dir="$CONDA_PREFIX"
+    else
+      conda_dir="$CONDA_PREFIX_1"
+    fi
+    ;;
+  *)
+    conda_dir="$CONDA_HOME"
+    ;;
+esac
 
 source "$conda_dir"/bin/activate drl_env
-if [ "$HOSTNAME" = "artemis" ] || [ "$HOSTNAME" = "poseidon" ] ; then
-  python "$script_path"/run_train_lb_vdn_single_dqn.py --config "$script_path"/env_configs/lb_vdn_single_dqn_slurm.toml
-else
-  python "$script_path"/run_train_lb_vdn_single_dqn.py --config "$script_path"/env_configs/lb_vdn_single_dqn.toml
-fi
+case "$host" in
+  artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*|a0[1-7]|slurm|a0[1-7]-*|slurm-*)
+    python "$script_path"/run_train_lb_vdn_single_dqn.py --config "$script_path"/env_configs/lb_vdn_single_dqn_slurm.toml
+    ;;
+  *)
+    python "$script_path"/run_train_lb_vdn_single_dqn.py --config "$script_path"/env_configs/lb_vdn_single_dqn.toml
+    ;;
+esac
 
 conda deactivate
 date
