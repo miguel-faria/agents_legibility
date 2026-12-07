@@ -1,0 +1,61 @@
+########################################################
+##### LB foraging optimal DQN training config file #####
+########################################################
+
+# DQN model configuration parameters
+[DQN]
+N_AGENTS = 2
+ARCHITECTURE = "v3"
+BUFFER_SIZE = 5000
+GAMMA = 0.9
+USE_DUELING = true
+USE_DDQN = true
+USE_CNN = true
+USE_VDN = true
+BUFFER_METHOD = "uniform"
+BUFFER_SMART_ADD = false
+
+# Training configuration parameters
+[TRAIN]
+MAX_CYCLES = 100
+ITERATIONS = 15000
+BATCH_SIZE = 64
+TRAIN_FREQ = 1
+TARGET_FREQ = 10
+ONLINE_LR = 0.0001
+TARGET_LR = 0.1
+START_EPS = 1.0
+FINAL_EPS = 0.05
+EPS_DECAY = 0.75
+CYCLE_EPS = 0.991
+EPS_TYPE = "linear"
+CYCLE_TYPE = "linear"
+USE_GPU = true
+USE_TENSORBOARD = true
+RESTART = false
+DEBUG = false
+RESTART_INFO = ["20230724-171745", "food_5x4_cycle_2", "2"]
+PRECOMP_FRAC = 0.3
+VERSION = "v2"
+SEEDS = [20261205, 20261206, 20261207, 20261208, 20261209]
+WARMUP = 800
+USE_SHELL = false
+DATA_DIR = "/cfs/home/u001669/research/agent_legibility/data"
+TRACKER_DIR = ""
+LOGS_DIR = "/cfs/home/u001669/research/agent_legibility/logs/lb-foraging"
+MODELS_DIR = "/cfs/home/u001669/research/agent_legibility/models"
+TRAIN_THRESH = 0.9
+USE_LOWER_CURRICULUM = true
+USE_HIGHER_CURRICULUM = false
+IMPROVE_TRAINED_MODEL = false
+
+# LB foraging environment configuration parameters
+[ENV]
+N_FOODS = 8
+FIELD_LEN = 10
+EPISODE_STEPS = 600
+PLAYER_LEVEL = 1
+FOOD_LVL = 2
+USE_RENDER = false
+LIMITS = [1, 8]
+NO_FORCE_COOP = false
