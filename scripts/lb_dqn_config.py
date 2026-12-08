@@ -2,7 +2,11 @@ import tomllib
 from types import SimpleNamespace
 
 
-def load_config(path, schema, choices, *, allow_empty_seeds=False):
+def load_config(path, schema, choices, *, allow_empty_seeds=False, optional=None):
+	"""
+	optional: {section: {key: (type, default)}} settings that may be left out of the TOML file (they take the default value).
+	"""
+	optional = optional or {}
 	try:
 		with path.open('rb') as config:
 			sections = tomllib.load(config)
@@ -19,10 +23,16 @@ def load_config(path, schema, choices, *, allow_empty_seeds=False):
 		settings = sections[section]
 		if not isinstance(settings, dict):
 			raise ValueError(f'{section} must be a TOML table')
+		optional_fields = optional.get(section, {})
 		missing = fields.keys() - settings.keys()
-		unknown = settings.keys() - fields.keys()
+		unknown = settings.keys() - fields.keys() - optional_fields.keys()
 		if missing or unknown:
 			raise ValueError(f'Invalid {section} settings: missing {sorted(missing)}, unknown {sorted(unknown)}')
+		for key, (expected, default) in optional_fields.items():
+			value = settings.get(key, default)
+			if type(value) is not expected:
+				raise ValueError(f'{section}.{key} must be {expected.__name__}')
+			values[key] = value
 		for key, expected in fields.items():
 			value = settings[key]
 			if key == 'TRAIN_THRESH' and value == '':

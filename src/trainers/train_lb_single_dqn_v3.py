@@ -17,6 +17,7 @@ from dl_algos.dqn import DQNetwork, EPS_TYPE
 from dl_algos.single_model_madqn import SingleModelMADQN
 from dl_envs.lb_foraging.lb_foraging_coop import FoodCOOPLBForaging
 from dl_envs.lb_foraging.lb_foraging import Action
+from dl_utilities.performance_records import read_performance, update_performance
 from pathlib import Path
 from itertools import product
 from typing import List, Tuple, Optional
@@ -384,12 +385,11 @@ def main():
 	model_path = (models_dir / ('lb_coop%s_single%s_dqn' % ('_mixed' if not force_coop else '', '_vdn' if use_vdn else '')) / ('%dx%d-field' % (field_size[0], field_size[1])) /
 	              ('%d-agents' % n_agents) / ('%d-foods_%d-food-level' % (n_foods_spawn, food_level)))
 	
-	with open(data_dir / 'performances' / 'lb_foraging' / ('train_performances%s_%sa%s_all_foods.yaml' % ('_vdn' if use_vdn else '', str(n_agents), '_mixed' if not force_coop else '')),
-	          mode='r+', encoding='utf-8') as train_file:
-		train_performances = yaml.safe_load(train_file)
-		field_idx = str(field_size[0]) + 'x' + str(field_size[1])
-		food_idx = str(n_foods_spawn) + '-food'
-		train_acc = train_performances[field_idx][food_idx]
+	perf_file = data_dir / 'performances' / 'lb_foraging' / ('train_performances%s_%sa%s_all_foods.yaml' % ('_vdn' if use_vdn else '', str(n_agents),
+	                                                                                                        '_mixed' if not force_coop else ''))
+	field_idx = str(field_size[0]) + 'x' + str(field_size[1])
+	food_idx = str(n_foods_spawn) + '-food'
+	train_acc = read_performance(perf_file, [field_idx, food_idx], 0.0)
 	
 	with open(data_dir / 'configs' / 'layouts' / 'lb_foraging' / 'field_configs.yaml') as file:
 		config_params = yaml.safe_load(file)
@@ -536,7 +536,7 @@ def main():
 				## Testing Model ##
 				####################
 				logger.info('Testing trained model')
-				env = FoodCOOPLBForaging(n_agents, player_level, field_size, n_foods, sight, max_steps, True, food_level, TEST_RNG_SEED, food_locs,
+				env = FoodCOOPLBForaging(n_agents, player_level, field_size, n_foods, sight, max_steps, force_coop, food_level, TEST_RNG_SEED, food_locs,
 										use_encoding=True, agent_center=True, grid_observation=use_cnn)
 				if isinstance(env.observation_space, MultiBinary):
 					obs_space = MultiBinary([*env.observation_space.shape[1:]])
@@ -623,35 +623,13 @@ def main():
 				gc.collect()
 			
 				logger.info('Updating best training performances record with %dx%d results' % (loc[0], loc[1]))
-				with open(data_dir / 'performances' / 'lb_foraging' / ('train_performances%s_%sa%s_all_foods.yaml' % ('_vdn' if use_vdn else '', str(n_agents),
-																													'_mixed' if not force_coop else '')),
-						mode='r+', encoding='utf-8') as train_file:
-					performance_data = yaml.safe_load(train_file)
-					field_idx = str(field_size[0]) + 'x' + str(field_size[1])
-					food_idx = str(n_foods_spawn) + '-food'
-					performance_data[field_idx][food_idx] = train_acc
-					train_file.seek(0)
-					sorted_data = dict(
-							[[sorted_key, performance_data[sorted_key]] for sorted_key in
-							[str(t[0]) + 'x' + str(t[1]) for t in sorted([tuple([int(x) for x in key.split('x')]) for key in performance_data.keys()])]])
-					yaml.safe_dump(sorted_data, train_file)
+				update_performance(perf_file, [field_idx, food_idx], train_acc)
 			
 				wandb_run.finish()
 		
 		except KeyboardInterrupt as ks:
 			logger.info('Caught keyboard interrupt, cleaning up and closing.')
-			with open(data_dir / 'performances' / 'lb_foraging' / ('train_performances%s_%sa%s_all_foods.yaml' % ('_vdn' if use_vdn else '', str(n_agents),
-																												  '_mixed' if not force_coop else '')),
-			          mode='r+', encoding='utf-8') as train_file:
-				performance_data = yaml.safe_load(train_file)
-				field_idx = str(field_size[0]) + 'x' + str(field_size[1])
-				food_idx = str(n_foods_spawn) + '-food'
-				performance_data[field_idx][food_idx] = train_acc
-				train_file.seek(0)
-				sorted_data = dict(
-						[[sorted_key, performance_data[sorted_key]] for sorted_key in
-						 [str(t[0]) + 'x' + str(t[1]) for t in sorted([tuple([int(x) for x in key.split('x')]) for key in performance_data.keys()])]])
-				yaml.safe_dump(sorted_data, train_file)
+			update_performance(perf_file, [field_idx, food_idx], train_acc)
 				
 		finally:
 			wandb.finish()

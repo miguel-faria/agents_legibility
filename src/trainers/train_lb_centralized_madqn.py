@@ -159,9 +159,9 @@ def main():
 		raise ValueError('[ARGS ERROR] Field size must either be composed of only 1 or 2 arguments; %d were given. Exiting program' % field_dims)
 
 	now = datetime.now()
-	log_dir = Path(__file__).parent.absolute().parent.absolute() / 'logs'
-	data_dir = Path(__file__).parent.absolute().parent.absolute() / 'data'
-	models_dir = Path(__file__).parent.absolute().parent.absolute() / 'models'
+	log_dir = Path(__file__).parent.parent.parent.absolute() / 'logs'
+	data_dir = Path(__file__).parent.parent.parent.absolute() / 'data'
+	models_dir = Path(__file__).parent.parent.parent.absolute() / 'models'
 	log_filename = (('train_lb_coop_centralized_madqn_%dx%d-field_%d-agents_%d-foods_%d-food-level' % (field_size[0], field_size[1], n_agents,
 																									   n_foods_spawn, food_level)) +
 					'_' + now.strftime("%Y%m%d-%H%M%S"))

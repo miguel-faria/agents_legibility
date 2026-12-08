@@ -204,23 +204,26 @@ class DQNetwork(object):
     
     def compute_dqn_targets(self, dones: jnp.ndarray, next_observations: jnp.ndarray, rewards: jnp.ndarray,
                             target_state_params: flax.core.FrozenDict) -> Union[np.ndarray, jax.Array]:
+        """Bellman targets with shape (batch, 1); rewards and dones may be given as (batch,) or (batch, 1)."""
         q_next_target = self._q_network.apply(target_state_params, next_observations)  # get target network q values
-        q_next_target = jnp.max(q_next_target, axis=-1)  # get best q_val for each obs
-        return rewards + (1 - dones) * self._gamma * q_next_target  # compute Bellman equation
-    
+        q_next_target = jnp.max(q_next_target, axis=-1, keepdims=True)  # get best q_val for each obs
+        return rewards.reshape(-1, 1) + (1 - dones.reshape(-1, 1)) * self._gamma * q_next_target  # compute Bellman equation
+
     def compute_ddqn_targets(self, dones: jnp.ndarray, next_observations: jnp.ndarray, rewards: jnp.ndarray,
                              target_state_params: flax.core.FrozenDict, online_state_params: flax.core.FrozenDict) -> Union[np.ndarray, jax.Array]:
+        """Double DQN Bellman targets with shape (batch, 1); rewards and dones may be given as (batch,) or (batch, 1)."""
         q_next_target = self._q_network.apply(target_state_params, next_observations)  # get target network q values
         # DDQN the target network is used to evaluate how good the online network's predictions are
         q_next_online = self._q_network.apply(online_state_params, next_observations)  # get online network's prescribed actions
-        online_acts = jnp.argmax(q_next_online, axis=1)
-        q_next_target = q_next_target[np.arange(q_next_target.shape[0]), online_acts.squeeze()].reshape(-1, 1)  # get target's q values for prescribed actions
-        return rewards + (1 - dones) * self._gamma * q_next_target  # compute Bellman equation
-    
+        online_acts = jnp.argmax(q_next_online, axis=-1, keepdims=True)
+        q_next_target = jnp.take_along_axis(q_next_target, online_acts, axis=-1)  # get target's q values for prescribed actions
+        return rewards.reshape(-1, 1) + (1 - dones.reshape(-1, 1)) * self._gamma * q_next_target  # compute Bellman equation
+
     def mse_loss(self, params: flax.core.FrozenDict, observations: Union[np.ndarray, jax.Array], actions: Union[np.ndarray, jax.Array],
                  next_q_value: Union[np.ndarray, jax.Array]):
         q = self._q_network.apply(params, observations)  # get online model's q_values
-        q = q[np.arange(q.shape[0]), actions.squeeze()].reshape(-1, 1)
+        q = jnp.take_along_axis(q, actions.reshape(-1, 1).astype(jnp.int32), axis=-1)
+        assert q.shape == next_q_value.shape, 'Q-values %s and targets %s must have the same shape' % (q.shape, next_q_value.shape)
         return ((q - next_q_value) ** 2).mean(), q  # compute loss
     
     @partial(jit, static_argnums=(0,))

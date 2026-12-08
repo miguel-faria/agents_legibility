@@ -7,7 +7,7 @@ import argparse
 from pathlib import Path
 
 
-src_dir = Path(__file__).parent.absolute().parent.absolute() / 'src'
+src_dir = Path(__file__).parent.absolute().parent.absolute() / 'src' / 'trainers'
 log_dir = Path(__file__).parent.absolute().parent.absolute() / 'logs' / 'pursuit'
 USE_SHELL = False
 

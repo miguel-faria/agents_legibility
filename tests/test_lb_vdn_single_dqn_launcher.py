@@ -123,12 +123,15 @@ class LauncherConfigTests(unittest.TestCase):
 		self.assertEqual(command[command.index('--train-performance') + 1], '0.000000')
 
 	def test_slurm_configurations(self):
-		cluster = self.run_launcher(CONFIG_DIR / 'lb_vdn_single_dqn_slurm.toml')
+		for field_len in (8, 10, 15, 20):
+			with self.subTest(field_len=field_len):
+				cluster = self.run_launcher(CONFIG_DIR / ('lb_vdn_single_dqn_slurm_s%d.toml' % field_len))
+				self.assertEqual(len(cluster), 8)
+				self.assertEqual([c[c.index('--n-foods-spawn') + 1] for c in cluster], [str(n) for n in range(1, 9)])
+				self.assertEqual(cluster[0][cluster[0].index('--field-size') + 1], str(field_len))
+				self.assertTrue(cluster[0][1].endswith('train_lb_single_dqn_v2.py'))
+				self.assertIn('--use-lower-model', cluster[0])
 		local = self.run_launcher(CONFIG_DIR / 'lb_vdn_single_dqn_local.toml')
-		self.assertEqual(len(cluster), 7)
-		self.assertEqual(cluster[0][cluster[0].index('--n-foods-spawn') + 1], '7')
-		self.assertTrue(cluster[0][1].endswith('train_lb_single_dqn_v2.py'))
-		self.assertEqual(cluster[0][cluster[0].index('--init-eps') + 1], '0.500000')
 		self.assertEqual(len(local), 1)
 		self.assertTrue(local[0][1].endswith('train_lb_single_dqn_v3.py'))
 		self.assertIn('--no-force-coop', local[0])

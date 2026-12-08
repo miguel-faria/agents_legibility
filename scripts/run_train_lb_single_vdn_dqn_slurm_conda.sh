@@ -12,7 +12,8 @@
 date;hostname;pwd
 
 if [ -n "${SLURM_JOB_ID:-}" ] ; then
-  script_path=$(dirname "$(scontrol show job "$SLURM_JOB_ID" | awk -F= '/Command=/{print $2}' | head -n 1)")
+  job_command="$(scontrol show job "$SLURM_JOB_ID" | awk -F= '/Command=/{print $2}' | head -n 1)"
+  script_path=$(dirname "${job_command%% *}")   # Command= may also list the script arguments
 else
   script_path="$( cd -- "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 ; pwd -P )"
 fi
@@ -48,14 +49,17 @@ case "$host" in
     ;;
 esac
 
+# Optional first argument: the TOML configuration (default: the one for this host below)
+config="${1:-}"
 case "$host" in
   artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*|a0[1-7]|slurm|a0[1-7]-*|slurm-*)
-    python "$script_path"/run_train_lb_vdn_single_dqn.py --config "$script_path"/env_configs/lb_vdn_single_dqn_slurm_s20.toml
+    config="${config:-"$script_path"/env_configs/lb_vdn_single_dqn_slurm.toml}"
     ;;
   *)
-    python "$script_path"/run_train_lb_vdn_single_dqn.py --config "$script_path"/env_configs/lb_vdn_single_dqn.toml
+    config="${config:-"$script_path"/env_configs/lb_vdn_single_dqn.toml}"
     ;;
 esac
+python "$script_path"/run_train_lb_vdn_single_dqn.py --config "$config"
 
 conda deactivate
 date

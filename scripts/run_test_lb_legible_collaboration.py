@@ -56,6 +56,8 @@ parser.add_argument('--steps', type=int, default=STEPS_EPISODE, help='Maximum nu
 parser.add_argument('--render', action='store_true', help='Flag that denotes the usage of a render')
 parser.add_argument('--paralell', action='store_true', help='Flag that denotes the usage of a render')
 parser.add_argument('--start-run', dest='start_run', type=int, default=0, help='Starting test run number')
+parser.add_argument('--obs-layout', dest='obs_layout', type=str, default='legacy', choices=['legacy', 'fixed'],
+                    help='Observation layout the models were trained with (fixed reads the "_fixed-obs" model directories)')
 
 input_args = parser.parse_args()
 field_len = input_args.field_len
@@ -78,7 +80,8 @@ args = (' --mode %d --runs %d --n-agents %d --player-level %d --field-size %d --
 args += ((' --render' if render else '') + (' --paralell' if paralell else '') + (' --use_gpu' if USE_GPU else '') + (" --fraction %f" % PRECOMP_FRAC) +
          (' --cnn' if USE_CNN else '') + (' --dueling' if USE_DUELING else '') + (' --ddqn' if USE_DDQN else '') + (' --vdn' if USE_VDN else '') +
          (' --models-dir %s' % models_dir if models_dir != '' else '') + (' --data-dir %s' % data_dir if data_dir != '' else '') +
-         (' --logs-dir %s' % logs_dir if logs_dir != '' else ''))
+         (' --logs-dir %s' % logs_dir if logs_dir != '' else '') +
+         (' --obs-layout %s' % input_args.obs_layout if input_args.obs_layout != 'legacy' else ''))
 
 command = "python " + str(tests_dir / 'test_lb_legible_collaboration.py') + args
 if not USE_SHELL:

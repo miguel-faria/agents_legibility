@@ -14,6 +14,7 @@ import gc
 
 from dl_algos.single_model_madqn import SingleModelMADQN
 from dl_algos.dqn import DQNetwork, EPS_TYPE
+from dl_utilities.performance_records import read_performance, update_performance
 from dl_envs.pursuit.pursuit_env import PursuitEnv, TargetPursuitEnv, Action
 from pathlib import Path
 from itertools import permutations
@@ -358,7 +359,7 @@ def main():
 		return
 	
 	now = datetime.now()
-	home_dir = Path(__file__).parent.absolute().parent.absolute()
+	home_dir = Path(__file__).parent.parent.parent.absolute()
 	log_dir = Path(args.logs_dir) if args.logs_dir != '' else home_dir / 'logs'
 	data_dir = Path(args.data_dir) if args.data_dir != '' else home_dir / 'data'
 	models_dir = Path(args.models_dir) if args.models_dir != '' else home_dir / 'models'
@@ -370,13 +371,11 @@ def main():
 	model_path = (models_dir / ('pursuit_single%s_dqn' % ('_vdn' if use_vdn else '')) / ('%dx%d-field' % (field_size[0], field_size[1])) /
 	              ('%d-hunters' % n_hunters) / ('%s-prey' % prey_type) / now.strftime("%Y%m%d-%H%M%S"))
 	
-	with open(data_dir / 'performances' / 'pursuit' / ('train_performances%s%s.yaml' % ('_' + prey_type, '_vdn' if use_vdn else '')),
-			  mode='r+', encoding='utf-8') as train_file:
-		train_performances = yaml.safe_load(train_file)
-		field_idx = str(field_size[0]) + 'x' + str(field_size[1])
-		hunter_idx = str(n_hunters) + '-hunters'
-		prey_idx = str(n_preys) + '-preys'
-		train_acc = train_performances[field_idx][hunter_idx][prey_idx]
+	perf_file = data_dir / 'performances' / 'pursuit' / ('train_performances%s%s.yaml' % ('_' + prey_type, '_vdn' if use_vdn else ''))
+	field_idx = str(field_size[0]) + 'x' + str(field_size[1])
+	hunter_idx = str(n_hunters) + '-hunters'
+	prey_idx = str(n_preys) + '-preys'
+	train_acc = read_performance(perf_file, [field_idx, hunter_idx, prey_idx], 0.0)
 	
 	with open(data_dir / 'configs' / 'q_network_architectures.yaml') as architecture_file:
 		arch_data = yaml.safe_load(architecture_file)
@@ -582,33 +581,11 @@ def main():
 			
 			gc.collect()
 			wandb.finish()
-			with open(data_dir / 'performances' / 'pursuit' / ('train_performances%s%s.yaml' % ('_' + prey_type, '_vdn' if use_vdn else '')),
-					  mode='r+', encoding='utf-8') as train_file:
-				performance_data = yaml.safe_load(train_file)
-				field_idx = str(field_size[0]) + 'x' + str(field_size[1])
-				hunter_idx = str(n_hunters) + '-hunters'
-				prey_idx = str(n_preys) + '-preys'
-				performance_data[field_idx][hunter_idx][prey_idx] = train_acc
-				train_file.seek(0)
-				sorted_data = dict(
-						[[sorted_key, performance_data[sorted_key]] for sorted_key in
-						 [str(t[0]) + 'x' + str(t[1]) for t in sorted([tuple([int(x) for x in key.split('x')]) for key in performance_data.keys()])]])
-				yaml.safe_dump(sorted_data, train_file)
+			update_performance(perf_file, [field_idx, hunter_idx, prey_idx], train_acc)
 		
 		except KeyboardInterrupt as ks:
 			logger.info('Caught keyboard interrupt, cleaning up and closing.')
-			with open(data_dir / 'performances' / 'pursuit' / ('train_performances%s%s.yaml' % ('_' + prey_type, '_vdn' if use_vdn else '')),
-					  mode='r+', encoding='utf-8') as train_file:
-				performance_data = yaml.safe_load(train_file)
-				field_idx = str(field_size[0]) + 'x' + str(field_size[1])
-				hunter_idx = str(n_hunters) + '-hunters'
-				prey_idx = str(n_preys) + '-preys'
-				performance_data[field_idx][hunter_idx][prey_idx] = train_acc
-				train_file.seek(0)
-				sorted_data = dict(
-						[[sorted_key, performance_data[sorted_key]] for sorted_key in
-						 [str(t[0]) + 'x' + str(t[1]) for t in sorted([tuple([int(x) for x in key.split('x')]) for key in performance_data.keys()])]])
-				yaml.safe_dump(sorted_data, train_file)
+			update_performance(perf_file, [field_idx, hunter_idx, prey_idx], train_acc)
 				
 		finally:
 			wandb.finish()

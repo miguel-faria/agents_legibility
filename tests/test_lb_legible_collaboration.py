@@ -141,7 +141,7 @@ def load_models(logger: logging.Logger, opt_models_dir: Path, leg_models_dir: Pa
 def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger: logging.Logger, test_mode: int, run_n: int, n_agents: int, player_level: int, field_dims: Tuple[int, int],
                        max_foods: int, player_sight: int, max_steps: int, foods_lvl: int, rng_seed: int, food_locs: List[Tuple], use_render: bool, use_cnn: bool,
                        max_foods_spawn: int, opt_models_dir: Path, leg_models_dir: Path, gamma: float, num_layers: int, act_function: Callable, layer_sizes: List[int],
-                       use_dueling: bool, use_ddqn: bool, cnn_properties: List = None) -> Dict:
+                       use_dueling: bool, use_ddqn: bool, cnn_properties: List = None, obs_layout: str = 'legacy') -> Dict:
 	
 	# Initialize the agents for the interaction
 	if test_mode == 0:
@@ -158,7 +158,7 @@ def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger:
 		tom_agent = TomAgent(TOM_ID, start_leg_models, start_leg_models, rng_seed, 1)
 	
 	env = FoodCOOPLBForaging(n_agents, player_level, field_dims, max_foods, player_sight, max_steps, True, foods_lvl, rng_seed, food_locs, use_render=use_render,
-	                         use_encoding=True, agent_center=True, grid_observation=use_cnn)
+	                         use_encoding=True, agent_center=True, grid_observation=use_cnn, obs_layout=obs_layout)
 	it_results = {}
 	rng_gen = np.random.default_rng(rng_seed)
 	spawned_foods = [food_locs[idx] for idx in rng_gen.choice(max_foods, size=max_foods_spawn, replace=False)]
@@ -308,10 +308,11 @@ def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger:
 def eval_legibility(n_runs: int, test_mode: int, logger: logging.Logger, opt_models_dir: Path, leg_models_dir: Path, field_dims: Tuple[int, int], n_agents: int,
                     player_level: int, player_sight: int, max_foods: int, max_foods_spawn: int, food_locs: List[Tuple], foods_lvl: int, max_steps: int, gamma: float,
                     num_layers: int, act_function: Callable, layer_sizes: List[int], use_cnn: bool, use_dueling: bool, use_ddqn: bool, data_dir: Path,
-                    cnn_properties: List = None, run_paralell: bool = False, use_render: bool = False, start_run: int = 0):
+                    cnn_properties: List = None, run_paralell: bool = False, use_render: bool = False, start_run: int = 0, obs_layout: str = 'legacy'):
 	
+	layout_suffix = '' if obs_layout == 'legacy' else '_fixed-obs'
 	env = FoodCOOPLBForaging(n_agents, player_level, field_dims, max_foods, player_sight, max_steps, True, foods_lvl, RNG_SEED, food_locs, use_render=use_render,
-	                         use_encoding=True, agent_center=True, grid_observation=use_cnn)
+	                         use_encoding=True, agent_center=True, grid_observation=use_cnn, obs_layout=obs_layout)
 	if isinstance(env.observation_space, MultiBinary):
 		obs_space = MultiBinary([*env.observation_space.shape[1:]])
 	else:
@@ -326,7 +327,8 @@ def eval_legibility(n_runs: int, test_mode: int, logger: logging.Logger, opt_mod
 		t_pool = mp.Pool(int(0.75 * mp.cpu_count()))
 		pool_results = [t_pool.apply_async(run_test_iteration, args=(optim_models, leg_models, logger, test_mode, run, n_agents, player_level, field_dims, max_foods, player_sight,
 		                                                             max_steps, foods_lvl, RNG_SEED + run, food_locs, use_render, use_cnn, max_foods_spawn, opt_models_dir,
-		                                                             leg_models_dir, gamma, num_layers, act_function, layer_sizes, use_dueling, use_ddqn, cnn_properties)) for run in range(start_run, n_runs)]
+		                                                             leg_models_dir, gamma, num_layers, act_function, layer_sizes, use_dueling, use_ddqn, cnn_properties),
+		                                    kwds={'obs_layout': obs_layout}) for run in range(start_run, n_runs)]
 		t_pool.close()
 		for idx in range(len(pool_results)):
 			results[idx] = list(pool_results[idx].get())
@@ -334,25 +336,25 @@ def eval_legibility(n_runs: int, test_mode: int, logger: logging.Logger, opt_mod
 
 		if start_run < 1:
 			write_results_file(data_dir / 'performances' / 'lb_foraging',
-			                   'test_mode-%d_field_%d-%d_foods-%d_agents-%d' % (test_mode, field_dims[0], field_dims[1], max_foods_spawn, n_agents), results, logger)
+			                   'test_mode-%d_field_%d-%d_foods-%d_agents-%d%s' % (test_mode, field_dims[0], field_dims[1], max_foods_spawn, n_agents, layout_suffix), results, logger)
 
 		else:
 			append_results_file(data_dir / 'performances' / 'lb_foraging',
-			                   'test_mode-%d_field_%d-%d_foods-%d_agents-%d' % (test_mode, field_dims[0], field_dims[1], max_foods_spawn, n_agents), results, logger)
+			                   'test_mode-%d_field_%d-%d_foods-%d_agents-%d%s' % (test_mode, field_dims[0], field_dims[1], max_foods_spawn, n_agents, layout_suffix), results, logger)
 
 	else:
 		for run in range(start_run, n_runs):
 			results = run_test_iteration(optim_models, leg_models, logger, test_mode, run, n_agents, player_level, field_dims, max_foods, player_sight, max_steps,
 			                             foods_lvl, RNG_SEED + run, food_locs, use_render, use_cnn, max_foods_spawn, opt_models_dir, leg_models_dir, gamma, num_layers,
-			                             act_function, layer_sizes, use_dueling, use_ddqn, cnn_properties)
+			                             act_function, layer_sizes, use_dueling, use_ddqn, cnn_properties, obs_layout=obs_layout)
 
 			if run < 1:
 				write_results_file(data_dir / 'performances' / 'lb_foraging',
-				                   'test_mode-%d_field_%d-%d_foods-%d_agents-%d' % (test_mode, field_dims[0], field_dims[1], max_foods_spawn, n_agents), {run: results}, logger)
+				                   'test_mode-%d_field_%d-%d_foods-%d_agents-%d%s' % (test_mode, field_dims[0], field_dims[1], max_foods_spawn, n_agents, layout_suffix), {run: results}, logger)
 
 			else:
 				append_results_file(data_dir / 'performances' / 'lb_foraging',
-				                    'test_mode-%d_field_%d-%d_foods-%d_agents-%d' % (test_mode, field_dims[0], field_dims[1], max_foods_spawn, n_agents), results, logger, run)
+				                    'test_mode-%d_field_%d-%d_foods-%d_agents-%d%s' % (test_mode, field_dims[0], field_dims[1], max_foods_spawn, n_agents, layout_suffix), results, logger, run)
 
 			logger.info('Run %d results: ' % run + str(results))
 
@@ -398,6 +400,8 @@ def main():
 	parser.add_argument('--dueling', dest='dueling_dqn', action='store_true', help='Flag that signals the use of a Dueling DQN architecture')
 	parser.add_argument('--ddqn', dest='use_ddqn', action='store_true', help='Flag that signals the use of a Double DQN')
 	parser.add_argument('--vdn', dest='use_vdn', action='store_true', help='Flag that signals the use of a VDN DQN architecture')
+	parser.add_argument('--obs-layout', dest='obs_layout', type=str, default='legacy', choices=['legacy', 'fixed'],
+						help='Observation layout the models were trained with; fixed reads models from the "_fixed-obs" directories')
 	
 	args = parser.parse_args()
 	
@@ -426,6 +430,8 @@ def main():
 	use_dueling_dqn = args.dueling_dqn
 	use_ddqn = args.use_ddqn
 	use_vdn = args.use_vdn
+	obs_layout = args.obs_layout
+	layout_suffix = '' if obs_layout == 'legacy' else '_fixed-obs'
 	
 	os.environ["XLA_PYTHON_CLIENT_MEM_FRACTION"] = args.fraction
 	if not use_gpu:
@@ -451,8 +457,8 @@ def main():
 	models_dir = Path(args.models_dir) if args.models_dir != '' else home_dir / 'models'
 	log_filename = (('test_lb_coop_legibile_%dx%d-field_mode-%d_%d-foods_%d-food-level' % (field_size[0], field_size[1], mode, food_level, n_foods)) +
 	                '_' + now.strftime("%Y%m%d-%H%M%S"))
-	leg_models_dir = models_dir / ('lb_coop_legible%s_dqn' % ('_vdn' if use_vdn else '')) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
-	opt_models_dir = models_dir / ('lb_coop_single%s_dqn' % ('_vdn' if use_vdn else '')) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
+	leg_models_dir = models_dir / ('lb_coop_legible%s_dqn%s' % ('_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
+	opt_models_dir = models_dir / ('lb_coop_single%s_dqn%s' % ('_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
 	
 	with open(data_dir / 'configs' / 'layouts' / 'lb_foraging' / 'field_configs.yaml') as config_file:
 		config_params = yaml.safe_load(config_file)
@@ -483,7 +489,8 @@ def main():
 	logger.addHandler(file_handler)
 	
 	eval_legibility(n_runs, mode, logger, opt_models_dir, leg_models_dir, field_size, n_agents, player_level, sight, n_foods, n_foods_spawn, food_locs, food_level,
-	                steps_episode, gamma, n_layers, relu, layer_sizes, use_cnn, use_dueling_dqn, use_ddqn, data_dir, cnn_properties, use_paralell, use_render, start_run)
+	                steps_episode, gamma, n_layers, relu, layer_sizes, use_cnn, use_dueling_dqn, use_ddqn, data_dir, cnn_properties, use_paralell, use_render, start_run,
+	                obs_layout=obs_layout)
 	
 	return 0
 

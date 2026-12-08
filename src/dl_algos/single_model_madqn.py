@@ -100,17 +100,18 @@ class SingleModelMADQN(object):
 			qa = self._agent_dqn.q_network.apply(params, observations[:, idx])
 			q += qa[np.arange(qa.shape[0]), actions[:, idx].squeeze()]
 		q = q.reshape(-1, 1)
+		assert q.shape == next_q_value.shape, 'Q-values %s and targets %s must have the same shape' % (q.shape, next_q_value.shape)
 		return ((q - next_q_value) ** 2).mean(), q
-	
+
 	@partial(jit, static_argnums=(0,))
 	def compute_vdn_dqn_loss(self, q_state: TrainState, target_state_params: flax.core.FrozenDict, observations: jnp.ndarray, actions: jnp.ndarray,
 							  next_observations: jnp.ndarray, rewards: jnp.ndarray, dones: jnp.ndarray):
 		n_obs = len(observations)
-		next_q_value = jnp.zeros(n_obs)
+		next_q_value = jnp.zeros((n_obs, 1))
 		for idx in range(self._n_agents):
-			next_q_value += self._agent_dqn.compute_dqn_targets(dones, next_observations[:, idx], rewards[:, idx], target_state_params)
+			next_q_value += self._agent_dqn.compute_dqn_targets(dones, next_observations[:, idx], rewards[:, idx].reshape(-1, 1), target_state_params)
 		# next_q_value = next_q_value / n_agents
-		
+
 		(loss_value, q_pred), grads = jax.value_and_grad(self.mse_loss, has_aux=True)(q_state.params, observations, actions, next_q_value)
 		q_state = q_state.apply_gradients(grads=grads)
 		return loss_value, q_pred, q_state
@@ -403,8 +404,9 @@ class LegibleSingleMADQN(SingleModelMADQN):
 				qa = self._agent_dqn.q_network.apply(self._optimal_models[self._goal].params, observations[:, idx])
 			q += qa[jnp.arange(qa.shape[0]), actions[:, idx].squeeze()]
 		q = q.reshape(-1)
+		assert q.shape == next_q_value.shape, 'Q-values %s and targets %s must have the same shape' % (q.shape, next_q_value.shape)
 		return ((q - next_q_value) ** 2).mean(), q
-	
+
 	@partial(jit, static_argnums=(0,))
 	def compute_vdn_dqn_loss(self, q_state: TrainState, target_state_params: flax.core.FrozenDict, observations: jnp.ndarray, actions: jnp.ndarray,
 							 next_observations: jnp.ndarray, rewards: jnp.ndarray, dones: jnp.ndarray):
@@ -412,10 +414,10 @@ class LegibleSingleMADQN(SingleModelMADQN):
 		next_q_value = jnp.zeros(n_obs, dtype=jnp.float32)
 		for idx in range(self._n_agents):
 			if idx < self._n_leg_agents:
-				next_q_value += self._agent_dqn.compute_dqn_targets(dones, next_observations[:, idx], rewards[:, idx], target_state_params)
+				next_q_value += self._agent_dqn.compute_dqn_targets(dones, next_observations[:, idx], rewards[:, idx], target_state_params).reshape(-1)
 			else:
 				next_q_value += self._agent_dqn.compute_dqn_targets(dones, next_observations[:, idx], rewards[:, idx],
-																	self._optimal_models[self._goal].params)
+																	self._optimal_models[self._goal].params).reshape(-1)
 				# next_q_value += self._agent_dqn.q_network.apply(self._optimal_models[self._goal].params, next_observations[:, idx]).max(axis=1)
 		
 		(loss_value, q_pred), grads = jax.value_and_grad(self.mse_loss, has_aux=True)(q_state.params, observations, actions, next_q_value)
@@ -906,11 +908,11 @@ class MultiEnvSingleMADQN(SingleModelMADQN):
 	def compute_vdn_dqn_loss(self, q_state: TrainState, target_state_params: flax.core.FrozenDict, observations: jnp.ndarray, actions: jnp.ndarray,
 							 next_observations: jnp.ndarray, rewards: jnp.ndarray, dones: jnp.ndarray):
 		n_obs = len(observations)
-		next_q_value = jnp.zeros(n_obs)
+		next_q_value = jnp.zeros((n_obs, 1))
 		for idx in range(self._n_agents):
-			next_q_value += self._agent_dqn.compute_dqn_targets(dones, next_observations[:, idx], rewards[:, idx], target_state_params)
+			next_q_value += self._agent_dqn.compute_dqn_targets(dones, next_observations[:, idx], rewards[:, idx].reshape(-1, 1), target_state_params)
 		# next_q_value = next_q_value / n_agents
-		
+
 		(loss_value, q_pred), grads = jax.value_and_grad(self.mse_loss, has_aux=True)(q_state.params, observations, actions, next_q_value)
 		return loss_value, q_pred, grads
 	
