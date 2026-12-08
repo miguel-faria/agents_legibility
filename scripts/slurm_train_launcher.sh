@@ -3,29 +3,35 @@
 # Submit a training job for a specific environment and agent type with GPU, time, QoS and partition settings for the
 # current supported host.
 #
-# Usage: bash scripts/slurm_train_launcher.sh {lb_foraging|pursuit} {optimal|legible}
+# Usage: bash scripts/slurm_train_launcher.sh {lb_foraging|lb_foraging_jax|pursuit} {optimal|legible} [wrapper arguments]
+# lb_foraging_jax runs the vectorised JAX trainers (run_train_lb_vdn_{single,legible}_dqn_jax.py).
+# Extra arguments are passed to the wrapper (for LB-Foraging: the TOML configuration; required for lb_foraging[_jax] optimal).
 #
 # Examples (from the repository root):
-#   bash scripts/slurm_train_launcher.sh lb_foraging optimal
+#   bash scripts/slurm_train_launcher.sh lb_foraging optimal scripts/env_configs/lb_vdn_single_dqn_slurm_s8.toml
 #   bash scripts/slurm_train_launcher.sh lb_foraging legible
+#   bash scripts/slurm_train_launcher.sh lb_foraging_jax optimal scripts/env_configs/lb_vdn_single_dqn_jax_slurm_s8.toml
+#   bash scripts/slurm_train_launcher.sh lb_foraging_jax legible
 #   bash scripts/slurm_train_launcher.sh pursuit optimal
 #   bash scripts/slurm_train_launcher.sh pursuit legible
 
 set -euo pipefail
 
-if [ "$#" -ne 2 ]; then
-  echo "Usage: $0 {lb_foraging|pursuit} {optimal|legible}" >&2
+if [ "$#" -lt 2 ]; then
+  echo "Usage: $0 {lb_foraging|lb_foraging_jax|pursuit} {optimal|legible} [wrapper arguments]" >&2
   exit 1
 fi
 
 case "$1:$2" in
   lb_foraging:optimal) job_script=run_train_lb_single_vdn_dqn_slurm_conda.sh ;;
   lb_foraging:legible) job_script=run_train_lb_legible_vdn_dqn_slurm_conda.sh ;;
+  lb_foraging_jax:optimal) job_script=run_train_lb_single_vdn_dqn_jax_slurm_conda.sh ;;
+  lb_foraging_jax:legible) job_script=run_train_lb_legible_vdn_dqn_jax_slurm_conda.sh ;;
   pursuit:optimal) job_script=run_train_pursuit_single_vdn_slurm_conda.sh ;;
   pursuit:legible) job_script=run_train_pursuit_legible_vdn_slurm_conda.sh ;;
   *)
     echo "Invalid environment or agent type: $1 $2" >&2
-    echo "Usage: $0 {lb_foraging|pursuit} {optimal|legible}" >&2
+    echo "Usage: $0 {lb_foraging|lb_foraging_jax|pursuit} {optimal|legible} [wrapper arguments]" >&2
     exit 1
     ;;
 esac
@@ -35,10 +41,10 @@ host="$(hostname -s)"
 
 case "$host" in
   artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*)
-    sbatch --gres=gpu:1 --time=5-00:00:00 --qos=gpu-long --partition=a6000 "$script_dir/$job_script"
+    sbatch --gres=gpu:1 --time=5-00:00:00 --qos=gpu-long --partition=a6000 "$script_dir/$job_script" "${@:3}"
     ;;
   a0[1-7]|slurm|a0[1-7]-*|slurm-*)
-    sbatch --gres=gpu:1 --time=3-00:00:00 --qos=bear --partition=gaips_phd "$script_dir/$job_script"
+    sbatch --gres=gpu:1 --time=3-00:00:00 --qos=bear --partition=gaips_phd "$script_dir/$job_script" "${@:3}"
     ;;
   *)
     echo "Unknown host: $host. Submit the wrapper with sbatch manually." >&2

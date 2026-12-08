@@ -13,6 +13,7 @@ else:
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 TRAINERS_DIR = SCRIPT_DIR.parent / 'src' / 'trainers'
+OBS_LAYOUTS = ('legacy', 'fixed')
 CONFIG_SCHEMA = {
 	'DQN': {
 		'N_AGENTS': int, 'N_LEG_AGENTS': int, 'ARCHITECTURE': str, 'BUFFER_SIZE': int,
@@ -44,7 +45,15 @@ def load_config(path):
 		'BUFFER_METHOD': ('uniform', 'weighted'),
 		'LEG_REWARD': ('simple', 'q_vals', 'info', 'reward'),
 		'VERSION': ('v1', 'v2'),
-	}, allow_empty_seeds=True)
+	}, allow_empty_seeds=True, optional={'ENV': {'OBS_LAYOUT': (str, 'legacy')}})
+
+
+def check_obs_layout(config):
+	if config.OBS_LAYOUT not in OBS_LAYOUTS:
+		raise ValueError('OBS_LAYOUT must be one of %s' % ', '.join(OBS_LAYOUTS))
+	if config.OBS_LAYOUT != 'legacy' and config.VERSION != 'v2':
+		raise ValueError('OBS_LAYOUT = "%s" requires VERSION = "v2"' % config.OBS_LAYOUT)
+	return config
 
 
 def main():
@@ -52,7 +61,7 @@ def main():
 	parser.add_argument('--config', type=Path, required=True, help='Path to a .toml configuration file')
 	cli = parser.parse_args()
 	try:
-		config = load_config(cli.config)
+		config = check_obs_layout(load_config(cli.config))
 	except ValueError as exc:
 		parser.error(str(exc))
 
@@ -85,6 +94,7 @@ def main():
 				 (" --tracker-dir %s" % shlex.quote(config.TRACKER_DIR) if config.TRACKER_DIR else "") +
 				 (" --train-performance %f" % config.TRAIN_THRESH if config.TRAIN_THRESH is not None else "") +
 				 (" --no-force-coop" if config.NO_FORCE_COOP else "") +
+				 (" --obs-layout %s" % config.OBS_LAYOUT if config.OBS_LAYOUT != 'legacy' else "") +
 				 (" --improve-trained-model" if config.IMPROVE_TRAINED_MODEL else "") +
 				 (" --seeds %s" % ' '.join(str(seed) for seed in config.SEEDS) if config.SEEDS else ""))
 		trainer = TRAINERS_DIR / ('train_lb_legible_dqn%s.py' % ('_' + config.VERSION if config.VERSION != 'v1' else ''))

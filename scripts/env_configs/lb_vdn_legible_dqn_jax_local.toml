@@ -1,0 +1,77 @@
+# LB foraging legible DQN training config file for the vectorised JAX trainers (scripts/run_train_lb_vdn_legible_dqn_jax.py)
+
+# DQN model configuration parameters
+[DQN]
+N_AGENTS = 2
+N_LEG_AGENTS = 1
+ARCHITECTURE = "v3"
+BUFFER_SIZE = 2000
+GAMMA = 0.95
+BETA = 0.9
+TEMP = 0.1
+LEG_REWARD = "info"
+USE_DUELING = true
+USE_DDQN = true
+USE_CNN = true
+USE_VDN = true
+OPT_VDN = true
+BUFFER_METHOD = "uniform"
+BUFFER_SMART_ADD = false
+
+# Training configuration parameters
+[TRAIN]
+ITERATIONS = 600
+BATCH_SIZE = 32
+TRAIN_FREQ = 1
+TARGET_FREQ = 10
+ONLINE_LR = 0.001
+TARGET_LR = 0.1
+START_EPS = 1.0
+FINAL_EPS = 0.05
+EPS_DECAY = 0.75
+EPS_TYPE = "linear"
+USE_GPU = true
+USE_TRACKER = true
+RESTART = false
+DEBUG = false
+RESTART_INFO = ["20230724-171745", "food_5x4_cycle_2", "2"]
+PRECOMP_FRAC = 0.3
+# "v2": one model per food location (train_lb_legible_dqn_jax.py), "v3": one location-agnostic model (train_lb_legible_dqn_v3_jax.py)
+VERSION = "v2"
+# An empty list uses the trainer's default seed.
+SEEDS = []
+WARMUP = 800
+USE_SHELL = false
+DATA_DIR = ""
+TRACKER_DIR = ""
+LOGS_DIR = ""
+MODELS_DIR = ""
+# An empty string uses the trainer's default threshold.
+TRAIN_THRESH = ""
+USE_LOWER_CURRICULUM = true
+USE_HIGHER_CURRICULUM = false
+IMPROVE_TRAINED_MODEL = false
+
+# Vectorised JAX training parameters: environments stepped in parallel, vectorised steps per jitted call and gradient updates
+# per training step (TRAIN_FREQ and TARGET_FREQ count vectorised steps, WARMUP counts transitions, ITERATIONS counts episodes)
+[JAX]
+N_ENVS = 16
+CHUNK_STEPS = 500
+GRAD_STEPS = 1
+# Environment steps that set the exploration horizon: every EPS_TYPE (but "epoch") reaches FINAL_EPS after EPS_DECAY * EPS_STEPS
+# environment steps (EPS_DECAY is the fraction of EPS_STEPS over which epsilon decays, for log and exp too). Training still stops
+# after exactly ITERATIONS episodes, with a warning if epsilon has not reached FINAL_EPS by then
+EPS_STEPS = 200000
+
+# LB Foraging environment configuration parameters
+[ENV]
+N_PLAYERS = 2
+N_FOODS = 8
+FIELD_LEN = 8
+EPISODE_STEPS = 800
+PLAYER_LEVEL = 1
+FOOD_LVL = 2
+LIMITS = [2, 2]
+NO_FORCE_COOP = false
+# "legacy" (the encoding existing models use) or "fixed" (models stored with a "_fixed-obs" suffix)
+OBS_LAYOUT = "legacy"

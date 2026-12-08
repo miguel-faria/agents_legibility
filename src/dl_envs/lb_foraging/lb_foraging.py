@@ -12,6 +12,8 @@ from gymnasium.utils import seeding
 from gymnasium.spaces import MultiBinary, MultiDiscrete, Space, Box
 from typing import Tuple, List, Dict, Optional, Union
 
+OBS_LAYOUTS = ('legacy', 'fixed')
+
 
 class Action(IntEnum):
 	NONE = 0
@@ -235,8 +237,19 @@ class LBForagingEnv(Env):
 
 	def __init__(self, n_players: int, max_player_level: int, field_size: Tuple[int, int], max_food: int, sight: int, max_episode_steps: int, force_coop: bool,
 	             normalize_reward: bool = True, grid_observation: bool = False, penalty: float = 0.0, render_mode: List[str] = None, max_food_lvl: int = 0,
-	             priority_mode: int = Priority.NONE, use_encoding: bool = False, agent_center: bool = False, use_render: bool = False):
+	             priority_mode: int = Priority.NONE, use_encoding: bool = False, agent_center: bool = False, use_render: bool = False,
+	             obs_layout: str = 'legacy'):
+		"""
+		:param obs_layout: layout of the one-hot (use_encoding=True) observations. 'legacy' keeps the original encoding, which existing
+			models were trained with: reset returns the plain (non one-hot) layout, one-hot blocks are written with a stride of 3 instead
+			of their length, so consecutive blocks overwrite each other, and the target food is not put in slot 0. 'fixed' returns the same
+			one-hot layout on reset and step, writes each block at its own offset and, in FoodCOOPLBForaging, puts the target food in slot 0.
+			Models trained with one layout cannot be used with the other.
+		"""
+		if obs_layout not in OBS_LAYOUTS:
+			raise ValueError("obs_layout must be one of %s, got %s" % (str(OBS_LAYOUTS), obs_layout))
 		self.logger = logging.getLogger(__name__)
+		self._obs_layout = obs_layout
 		self._players = [Player() for _ in range(n_players)]
 		self._field_size = field_size
 		self._field = np.zeros(field_size, np.int32)
@@ -313,6 +326,15 @@ class LBForagingEnv(Env):
 		return self._max_food_lvl
 
 	@property
+	def obs_layout(self) -> str:
+		return self._obs_layout
+
+	@property
+	def encoded_food_level(self) -> int:
+		"""Number of food-level entries in each one-hot food block of the 'fixed' layout."""
+		return self._max_food_lvl if self._max_food_lvl > 0 else self._max_player_level * len(self._players)
+
+	@property
 	def n_players(self) -> int:
 		return self._n_agents
 
@@ -370,6 +392,14 @@ class LBForagingEnv(Env):
 			field_y = self._field.shape[0]
 
 			max_food = self._max_spawn_food
+			n_agents = len(self._players)
+
+			if self._use_encoding and self._obs_layout == 'fixed':
+				food_level = self.encoded_food_level
+				min_obs = [-1, -1, 0, *[0] * food_level] * max_food + [-1, -1, 0, *[0] * self._max_player_level] * n_agents
+				max_obs = ([field_x - 1, field_y - 1, 1, *[1] * food_level] * max_food + [field_x - 1, field_y - 1, 1, *[1] * self._max_player_level] * n_agents)
+				return gymnasium.spaces.Tuple([Box(np.array(min_obs), np.array(max_obs), dtype=np.int32)] * n_agents)
+
 			max_food_level = self._max_player_level * self._n_agents
 
 			if self._use_encoding:
@@ -615,6 +645,12 @@ class LBForagingEnv(Env):
 
 		return obs, rewards, done, force_stop, info
 
+	def make_reset_obs(self) -> tuple[np.ndarray, np.ndarray, bool, bool, Dict]:
+		"""Observation returned by reset: the 'fixed' layout returns the same one-hot encoding as step, 'legacy' the plain layout."""
+		if self._obs_layout == 'fixed' and self._use_encoding and not self._grid_observation:
+			return self.make_obs_dqn_array()
+		return self.make_gym_obs()
+
 	def make_grid_observations(self) -> np.ndarray:
 		layers_size = (self._field_size[0] + 2 * self._sight, self._field_size[1] + 2 * self._sight)
 		agent_layer = np.zeros(layers_size)
@@ -693,8 +729,12 @@ class LBForagingEnv(Env):
 		raw_obs = [self.make_obs(p) for p in self._players]
 		info = {}
 
+		legacy = self._obs_layout == 'legacy'
+		food_level = self._max_food_lvl if legacy else self.encoded_food_level
+		food_stride = 3 if legacy else 3 + food_level
+		agent_stride = 3 if legacy else 3 + self._max_player_level
 		for a_idx in range(self._n_agents):
-			food_obs = ([-1, -1, 1] + [0] * self._max_food_lvl) * self._max_spawn_food
+			food_obs = ([-1, -1, 1] + [0] * food_level) * self._max_spawn_food
 			agent_obs = ([-1, -1, 1] + [0] * self._max_player_level) * self._n_agents
 			p_obs = raw_obs[a_idx]
 			seen_agents = tuple([p for p in p_obs.players if p.is_self] + [p for p in p_obs.players if not p.is_self])
@@ -703,25 +743,28 @@ class LBForagingEnv(Env):
 			n_seen_agents = len(seen_agents)
 			for idx in range(n_seen_foods):
 				if self._agent_center:
-					f_row, f_col = self.get_centered_pos(self._players[idx].position, seen_foods[idx].position)
+					# the legacy layout centres on the wrong player (the idx-th instead of the observer)
+					center_idx = idx if legacy else a_idx
+					f_row, f_col = self.get_centered_pos(self._players[center_idx].position, seen_foods[idx].position)
 				else:
 					f_row, f_col = seen_foods[idx].position
 				food_lvl = seen_foods[idx].level
-				food_obs[3 * idx] = f_row
-				food_obs[3 * idx + 1] = f_col
-				food_obs[3 * idx + 2] = 0
-				food_obs[3 * idx + food_lvl + 2] = 1
+				food_obs[food_stride * idx] = f_row
+				food_obs[food_stride * idx + 1] = f_col
+				food_obs[food_stride * idx + 2] = 0
+				food_obs[food_stride * idx + food_lvl + 2] = 1
 
 			for idx in range(n_seen_agents):
 				if self._agent_center:
-					a_row, a_col = self.get_centered_pos(self._players[idx].position, seen_agents[idx].position)
+					center_idx = idx if legacy else a_idx
+					a_row, a_col = self.get_centered_pos(self._players[center_idx].position, seen_agents[idx].position)
 				else:
 					a_row, a_col = seen_agents[idx].position
 				agent_lvl = seen_agents[idx].level
-				agent_obs[3 * idx] = a_row
-				agent_obs[3 * idx + 1] = a_col
-				agent_obs[3 * idx + 2] = 0
-				agent_obs[3 * idx + agent_lvl + 2] = 1
+				agent_obs[agent_stride * idx] = a_row
+				agent_obs[agent_stride * idx + 1] = a_col
+				agent_obs[agent_stride * idx + 2] = 0
+				agent_obs[agent_stride * idx + agent_lvl + 2] = 1
 
 			obs += [food_obs + agent_obs]
 
@@ -739,7 +782,7 @@ class LBForagingEnv(Env):
 		self._current_step = 0
 		self._game_over = False
 
-		obs, _, _, _, info = self.make_gym_obs()
+		obs, _, _, _, info = self.make_reset_obs()
 		return obs, info
 
 	def step(self, actions: list[int]) -> tuple[np.ndarray, np.ndarray, bool, bool, dict[str, Any]]:

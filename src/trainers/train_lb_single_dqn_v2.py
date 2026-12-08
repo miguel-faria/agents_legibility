@@ -17,6 +17,7 @@ from dl_algos.dqn import DQNetwork, EPS_TYPE
 from dl_algos.single_model_madqn import SingleModelMADQN
 from dl_envs.lb_foraging.lb_foraging_coop import FoodCOOPLBForaging
 from dl_envs.lb_foraging.lb_foraging import Action
+from dl_utilities.performance_records import read_performance, update_performance
 from pathlib import Path
 from itertools import product
 from typing import List, Tuple, Optional
@@ -289,6 +290,9 @@ def args_parser():
 	parser.add_argument('--render', dest='use_render', action='store_true', help='Flag that signals the use of the field render while training')
 	parser.add_argument('--n-foods-spawn', dest='n_foods_spawn', type=int, required=True, help='Number of foods to be spawned for training.')
 	parser.add_argument('--no-force-coop', dest='no_force_coop', action='store_true', help='Flag denoting that the agents do not need to pick all items in full cooperation')
+	parser.add_argument('--obs-layout', dest='obs_layout', type=str, default='legacy', choices=['legacy', 'fixed'],
+						help='legacy: original observation encoding (the one existing models were trained with); fixed: corrected encoding, '
+						     'models and performances stored with a "_fixed-obs" suffix')
 
 	args = parser.parse_args()
 	return args
@@ -342,6 +346,8 @@ def main():
 	use_render = args.use_render
 	n_foods_spawn = args.n_foods_spawn
 	force_coop = not args.no_force_coop
+	obs_layout = args.obs_layout
+	layout_suffix = '' if obs_layout == 'legacy' else '_fixed-obs'
 	
 	try:
 		assert not (use_higher_model and use_lower_model)
@@ -380,16 +386,15 @@ def main():
 	log_filename = (('train_lb_coop_single_v2_dqn_%dx%d-field_%d-agents_%d-foods_%d-food-level' % (field_size[0], field_size[1], n_agents,
 	                                                                                               n_foods_spawn, food_level)) +
 	                '_' + start_time)
-	model_path = (models_dir / ('lb_coop%s_single%s_dqn' % ('_mixed' if not force_coop else '', '_vdn' if use_vdn else '')) / ('%dx%d-field' % (field_size[0], field_size[1])) /
+	model_path = (models_dir / ('lb_coop%s_single%s_dqn%s' % ('_mixed' if not force_coop else '', '_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) /
 	              ('%d-agents' % n_agents) / ('%d-foods_%d-food-level' % (n_foods_spawn, food_level)))
 	
-	with open(data_dir / 'performances' / 'lb_foraging' / ('train_performances%s_%sa%s.yaml' % ('_vdn' if use_vdn else '', str(n_agents), '_mixed' if not force_coop else '')),
-	          mode='r+', encoding='utf-8') as train_file:
-		train_performances = yaml.safe_load(train_file)
-		field_idx = str(field_size[0]) + 'x' + str(field_size[1])
-		food_idx = str(n_foods_spawn) + '-food'
-		train_acc = train_performances[field_idx][food_idx]
-	
+	perf_file = data_dir / 'performances' / 'lb_foraging' / ('train_performances%s_%sa%s%s.yaml' % ('_vdn' if use_vdn else '', str(n_agents), '_mixed' if not force_coop else '',
+	                                                                                                   layout_suffix))
+	field_idx = str(field_size[0]) + 'x' + str(field_size[1])
+	food_idx = str(n_foods_spawn) + '-food'
+	train_acc = read_performance(perf_file, [field_idx, food_idx], {}) or {}
+
 	with open(data_dir / 'configs' / 'layouts' / 'lb_foraging' / 'field_configs.yaml') as file:
 		config_params = yaml.safe_load(file)
 		dict_idx = str(field_size[0]) + 'x' + str(field_size[1])
@@ -397,11 +402,10 @@ def main():
 			food_locs = [tuple(x) for x in config_params['food_locs'][dict_idx]]
 		else:
 			food_locs = [tuple(x) for x in product(range(field_size[0]), range(field_size[1]))]
-		trained_keys = list(train_acc.keys())
 		locs_train = []
 		for loc in food_locs:
 			key = '%s, %s' % (loc[0], loc[1])
-			if key not in trained_keys or (key in trained_keys and train_acc[key] < train_thresh):
+			if train_acc.get(key, 0.0) < train_thresh:
 				locs_train += [loc]
 	
 	with open(data_dir / 'configs' / 'q_network_architectures.yaml') as architecture_file:
@@ -459,6 +463,7 @@ def main():
 							"batch_size": batch_size,
 							"curriculum_learning": 'no' if not (use_higher_model or use_lower_model) else ('lower_model' if use_lower_model else 'higher_model'),
 							"full_cooperation": force_coop,
+							"obs_layout": obs_layout,
 							"seed": seed,
 							"vdn": use_vdn
 					},
@@ -472,7 +477,7 @@ def main():
 					logger.info('Training for location: %d, %d' % (loc[0], loc[1]))
 					logger.info('Environment setup')
 					env = FoodCOOPLBForaging(n_agents, player_level, field_size, n_foods, sight, max_steps, force_coop, food_level, RNG_SEED, food_locs,
-											use_encoding=True, agent_center=True, grid_observation=use_cnn)
+											use_encoding=True, agent_center=True, grid_observation=use_cnn, obs_layout=obs_layout)
 					env.seed(RNG_SEED)
 					env.set_objective(loc)
 					logger.info('Setup multi-agent DQN')
@@ -544,8 +549,8 @@ def main():
 					## Testing Model ##
 					####################
 					logger.info('Testing for location: %dx%d' % (loc[0], loc[1]))
-					env = FoodCOOPLBForaging(n_agents, player_level, field_size, n_foods, sight, max_steps, True, food_level, TEST_RNG_SEED, food_locs,
-											use_encoding=True, agent_center=True, grid_observation=use_cnn)
+					env = FoodCOOPLBForaging(n_agents, player_level, field_size, n_foods, sight, max_steps, force_coop, food_level, TEST_RNG_SEED, food_locs,
+											use_encoding=True, agent_center=True, grid_observation=use_cnn, obs_layout=obs_layout)
 					if isinstance(env.observation_space, MultiBinary):
 						obs_space = MultiBinary([*env.observation_space.shape[1:]])
 					else:
@@ -617,7 +622,7 @@ def main():
 					logger.info('Passed %d tests out of %d for location %dx%d' % (tests_passed, N_TESTS, loc[0], loc[1]))
 					logger.info('Average number of steps per test: %d' % np.mean(avg_nr_epochs))
 					
-					if (tests_passed / N_TESTS) > train_acc['%s, %s' % (loc[0], loc[1])]:
+					if (tests_passed / N_TESTS) > train_acc.get('%s, %s' % (loc[0], loc[1]), 0.0):
 						logger.info('Updating best model for current loc')
 						Path.mkdir(model_path.absolute() / 'best', parents=True, exist_ok=True)
 						agent_madqn.save_model(('food_%dx%d' % (loc[0], loc[1])), model_path.absolute() / 'best', logger)
@@ -630,34 +635,14 @@ def main():
 					gc.collect()
 				
 					logger.info('Updating best training performances record with %dx%d results' % (loc[0], loc[1]))
-					with open(data_dir / 'performances' / 'lb_foraging' / ('train_performances%s_%sa%s.yaml' % ('_vdn' if use_vdn else '', str(n_agents), '_mixed' if not force_coop else '')),
-							mode='r+', encoding='utf-8') as train_file:
-						performance_data = yaml.safe_load(train_file)
-						field_idx = str(field_size[0]) + 'x' + str(field_size[1])
-						food_idx = str(n_foods_spawn) + '-food'
-						performance_data[field_idx][food_idx] = train_acc
-						train_file.seek(0)
-						sorted_data = dict(
-								[[sorted_key, performance_data[sorted_key]] for sorted_key in
-								[str(t[0]) + 'x' + str(t[1]) for t in sorted([tuple([int(x) for x in key.split('x')]) for key in performance_data.keys()])]])
-						yaml.safe_dump(sorted_data, train_file)
-				
+					update_performance(perf_file, [field_idx, food_idx], train_acc)
+
 				wandb_run.finish()
-		
+
 		except KeyboardInterrupt as ks:
 			logger.info('Caught keyboard interrupt, cleaning up and closing.')
-			with open(data_dir / 'performances' / 'lb_foraging' / ('train_performances%s_%sa%s.yaml' % ('_vdn' if use_vdn else '', str(n_agents), '_mixed' if not force_coop else '')),
-			          mode='r+', encoding='utf-8') as train_file:
-				performance_data = yaml.safe_load(train_file)
-				field_idx = str(field_size[0]) + 'x' + str(field_size[1])
-				food_idx = str(n_foods) + '-food'
-				performance_data[field_idx][food_idx] = train_acc
-				train_file.seek(0)
-				sorted_data = dict(
-						[[sorted_key, performance_data[sorted_key]] for sorted_key in
-						 [str(t[0]) + 'x' + str(t[1]) for t in sorted([tuple([int(x) for x in key.split('x')]) for key in performance_data.keys()])]])
-				yaml.safe_dump(sorted_data, train_file)
-				
+			update_performance(perf_file, [field_idx, food_idx], train_acc)
+
 		finally:
 			wandb.finish()
 

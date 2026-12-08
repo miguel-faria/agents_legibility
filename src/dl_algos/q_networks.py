@@ -32,7 +32,7 @@ class DuelingQNetwork(nn.Module):
 			x = self.activation_function(nn.Dense(self.layer_sizes[i], dtype=jnp.float32)(x))
 		a = nn.Dense(self.action_dim)(x)
 		v = nn.Dense(1)(x)
-		return v + (a - a.mean())
+		return v + (a - a.mean(axis=-1, keepdims=True))
 	
 
 class CNNQNetwork(nn.Module):
@@ -78,7 +78,7 @@ class CNNDuelingQNetwork(nn.Module):
 			x = self.activation_function(nn.Dense(self.layer_sizes[i], dtype=jnp.float32)(x))
 		a = nn.Dense(self.action_dim)(x)
 		v = nn.Dense(1)(x)
-		return v + (a - a.mean())
+		return v + (a - a.mean(axis=-1, keepdims=True))
 		# return v + (a - a.max())
 
 
@@ -106,4 +106,4 @@ class MultiObsCNNDuelingQNetwork(nn.Module):
 			x = self.activation_function(nn.Dense(self.layer_sizes[i], dtype=jnp.float32)(x))
 		a = nn.Dense(self.action_dim)(x)
 		v = nn.Dense(1)(x)
-		return v + (a - a.mean())
+		return v + (a - a.mean(axis=-1, keepdims=True))

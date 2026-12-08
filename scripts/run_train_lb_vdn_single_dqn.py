@@ -13,6 +13,7 @@ else:
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 TRAINERS_DIR = SCRIPT_DIR.parent / 'src' / 'trainers'
+OBS_LAYOUTS = ('legacy', 'fixed')
 CONFIG_SCHEMA = {
 	'DQN': {
 		'N_AGENTS': int, 'ARCHITECTURE': str, 'BUFFER_SIZE': int, 'GAMMA': float,
@@ -41,8 +42,16 @@ def load_config(path):
 	return load_toml_config(path, CONFIG_SCHEMA, {
 		'EPS_TYPE': ('linear', 'log', 'exp', 'epoch'),
 		'BUFFER_METHOD': ('uniform', 'weighted'),
-		'VERSION': ('v1', 'v2', 'v3'),
-	})
+		'VERSION': ('v1', 'v2', 'v3', 'jax'),
+	}, optional={'ENV': {'OBS_LAYOUT': (str, 'legacy')}})
+
+
+def check_obs_layout(config):
+	if config.OBS_LAYOUT not in OBS_LAYOUTS:
+		raise ValueError('OBS_LAYOUT must be one of %s' % ', '.join(OBS_LAYOUTS))
+	if config.OBS_LAYOUT != 'legacy' and config.VERSION not in ('v2', 'jax'):
+		raise ValueError('OBS_LAYOUT = "%s" requires VERSION = "v2" or "jax"' % config.OBS_LAYOUT)
+	return config
 
 
 def main():
@@ -50,7 +59,7 @@ def main():
 	parser.add_argument('--config', type=Path, required=True, help='Path to a .toml configuration file')
 	cli = parser.parse_args()
 	try:
-		config = load_config(cli.config)
+		config = check_obs_layout(load_config(cli.config))
 	except ValueError as exc:
 		parser.error(str(exc))
 
@@ -80,6 +89,7 @@ def main():
 				 (" --tracker-dir %s" % shlex.quote(config.TRACKER_DIR) if config.TRACKER_DIR else "") +
 				 (" --train-performance %f" % config.TRAIN_THRESH if config.TRAIN_THRESH is not None else "") +
 				 (" --no-force-coop" if config.NO_FORCE_COOP else "") +
+				 (" --obs-layout %s" % config.OBS_LAYOUT if config.OBS_LAYOUT != 'legacy' else "") +
 				 (" --improve-trained-model" if config.IMPROVE_TRAINED_MODEL else "") + 
 				 (" --seeds %s" % ' '.join([str(seed) for seed in config.SEEDS]) if config.SEEDS is not None else ""))
 		trainer = TRAINERS_DIR / ('train_lb_single_dqn%s.py' % ('_' + config.VERSION if config.VERSION != 'v1' else ''))

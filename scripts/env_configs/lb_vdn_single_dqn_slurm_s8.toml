@@ -52,7 +52,7 @@ IMPROVE_TRAINED_MODEL = false
 # LB foraging environment configuration parameters
 [ENV]
 N_FOODS = 8
-FIELD_LEN = 10
+FIELD_LEN = 8
 EPISODE_STEPS = 600
 PLAYER_LEVEL = 1
 FOOD_LVL = 2

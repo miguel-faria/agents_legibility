@@ -14,12 +14,12 @@ fulfilled by a subset of team members.
 
 | Path | Contents |
 |------|----------|
-| `src/dl_envs/` | Environments: `lb_foraging` (cooperative Level-Based Foraging), `pursuit` (predator–prey / pursuit-evasion), plus `toxic_waste` and `robot_warehouse` |
+| `src/dl_envs/` | Environments: `lb_foraging` (cooperative Level-Based Foraging), `lb_foraging_jax` (pure-JAX copy of the cooperative LB-Foraging env, usable with `vmap`/`lax.scan`), `pursuit` (predator–prey / pursuit-evasion), plus `toxic_waste` and `robot_warehouse` |
 | `src/dl_algos/` | JAX/Flax deep RL algorithms: `dqn.py` (DQN, double/dueling DQN), `single_model_madqn.py` (shared-model multi-agent DQN with optional VDN), `multi_model_madqn.py`, `q_networks.py` |
 | `src/dl_utilities/` | Replay buffers and helper utilities |
 | `src/agents/` | Agent wrappers, including theory-of-mind agents used when testing legible collaboration |
-| `src/train_*.py` | Training entry points (one per scenario/algorithm) |
-| `scripts/run_train_*.py` | Launchers holding the default hyper-parameters; they call the `src/train_*.py` scripts once per number of objectives |
+| `src/trainers/train_*.py` | Training entry points (one per scenario/algorithm) |
+| `scripts/run_train_*.py` | Launchers holding the default hyper-parameters; they call the `src/trainers/train_*.py` scripts once per number of objectives |
 | `scripts/run_test_*.py` | Evaluation launchers for trained models |
 | `scripts/*_slurm*.sh` | Slurm job wrappers around the launchers |
 | `data/configs/` | Network architectures (`q_network_architectures.yaml`) and field layouts (`layouts/lb_foraging/field_configs.yaml`) |
@@ -87,11 +87,64 @@ Legible agents are trained **on top of optimal agents**, so training always happ
    food level / prey type, cooperation mode) before starting stage 2.
 
 Every run is launched from the repository root through the launchers in `scripts/`. Each launcher loops over a range
-of objective counts (`--limits MIN MAX`) and calls the corresponding `src/train_*.py` script once per value.
+of objective counts (`--limits MIN MAX`) and calls the corresponding `src/trainers/train_*.py` script once per value.
 Hyper-parameters not exposed as command-line options (number of agents, architecture, gamma, dueling/DDQN/VDN/CNN,
 `USE_GPU`, experiment tracking, etc.) are constants at the top of most launchers. The optimal and legible
 LB-Foraging DQN launchers instead read these settings from TOML files, as described below.
 Run any launcher with `--help` for its options.
+
+### What to launch
+
+Run everything from the repository root with `src` on `PYTHONPATH`. Unless a directory option is given, the trainers write
+to `models/`, `logs/` and `data/performances/` in the repository root.
+
+| Environment | Agents | Algorithm (version) | Launch with | Trainer in `src/trainers/` |
+|---|---|---|---|---|
+| LB-Foraging | optimal | DQN (`v1`, **`v2`**, `v3`, `jax`) | `python scripts/run_train_lb_vdn_single_dqn.py --config <toml>`, version from `VERSION` | `train_lb_single_dqn.py`, `_v2`, `_v3`, `_jax` |
+| LB-Foraging | legible | DQN (`v1`, **`v2`**) | `python scripts/run_train_lb_vdn_legible_dqn.py --config <toml>`, version from `VERSION` | `train_lb_legible_dqn.py`, `_v2` |
+| LB-Foraging | optimal | DQN, vectorised JAX (`v2`, `v3`) | `python scripts/run_train_lb_vdn_single_dqn_jax.py --config <toml>`, version from `VERSION` | `train_lb_single_dqn_v2_jax.py`, `train_lb_single_dqn_v3_jax.py` |
+| LB-Foraging | legible | DQN, vectorised JAX (`v2`, `v3`) | `python scripts/run_train_lb_vdn_legible_dqn_jax.py --config <toml>`, version from `VERSION` | `train_lb_legible_dqn_jax.py`, `train_lb_legible_dqn_v3_jax.py` |
+| LB-Foraging | optimal | PPO | `python scripts/run_train_lb_single_ppo.py` | `train_lb_single_ppo.py` |
+| LB-Foraging | legible | PPO | `python scripts/run_train_lb_legible_ppo.py` | `train_lb_legible_ppo.py` |
+| LB-Foraging | optimal, centralized | DQN | `python scripts/run_train_lb_centralized_madqn.py` | `train_lb_centralized_madqn.py` |
+| LB-Foraging | optimal, several envs per update | DQN | `python scripts/run_train_lb_single_multi_env_vdn_dqn.py` | `train_lb_single_multi_env_dqn.py` |
+| LB-Foraging | optimal, one network per agent | DQN | the trainer directly (no launcher) | `train_lb_dqn.py`, `train_lb_non_hierarchy_dqn.py` |
+| Pursuit | optimal | DQN | `python scripts/run_train_pursuit_single_vdn_dqn.py` | `train_pursuit_single_dqn.py` |
+| Pursuit | legible | DQN | `python scripts/run_train_pursuit_legible_vdn_dqn.py` | `train_pursuit_legible_dqn.py` |
+| Pursuit | optimal | PPO | `python scripts/run_train_pursuit_single_ppo.py` | `train_pursuit_single_ppo.py` |
+| Pursuit | legible | PPO | `python scripts/run_train_pursuit_legible_ppo.py` | `train_pursuit_legible_ppo.py` |
+| Pursuit | optimal, one network per agent | DQN | the trainer directly (no launcher) | `train_pursuit_dqn.py` |
+| Toxic waste | centralized | DQN | `python scripts/run_train_toxic_waste_central_dqn.py` | `train_waste_centralized_dqn.py` |
+| SMAX (experimental) | optimal | DQN | the trainer directly (no launcher) | `train_smax_single_dqn.py` |
+| LB-Foraging, Pursuit | MAAL | DQN or PPO policy | `python scripts/train_maal_lb_foraging.py`, `python scripts/train_maal_pursuit.py` | `train_maal.py` |
+
+The LB-Foraging DQN versions in bold are the current ones. `v1` (optimal and legible) does not support the mixed
+scenario (`NO_FORCE_COOP`). `OBS_LAYOUT = "fixed"` is supported by `v2` and `jax` (NumPy optimal launcher), `v2` (NumPy
+legible launcher) and every vectorised JAX trainer. Legible models need the optimal models of the same configuration,
+trained with a matching optimal script:
+
+| Legible trainer | Optimal models from |
+|---|---|
+| DQN `v1` | `v1` |
+| DQN `v2`, JAX `v2` | `v2`, `jax` or JAX `v2` (one model per food location) |
+| JAX `v3` (no NumPy version) | `v3` or JAX `v3` (`all_foods_single_model.model`) |
+| PPO | DQN (default) or PPO (`--optimal-type`) |
+
+There is no Robot Warehouse trainer.
+
+To run a trainer directly (one without a launcher, or to use options a launcher does not expose):
+
+```bash
+export PYTHONPATH=$PWD/src:$PYTHONPATH
+python src/trainers/train_pursuit_dqn.py --help
+```
+
+Known issues:
+- Legible NumPy DQN training with VDN (`USE_VDN = true` / `--vdn`) fails when it builds `LegibleSingleMADQN`: it reads
+  `.shape` from the environment's `gymnasium.spaces.Tuple` observation space, which is `None`. The JAX legible trainers do
+  not use `LegibleSingleMADQN` and train VDN models.
+- The toxic waste launcher calls the right trainer, but its command line has not been checked against the trainer's
+  options. Its options (`--hunters`, `--prey-type`, `--catch-reward`) look copied from the Pursuit launcher.
 
 Common launcher options:
 
@@ -111,7 +164,7 @@ The following options apply to the other launchers; use the corresponding TOML s
 
 **Experiment tracking.** By default the launchers pass `--tensorboard` (optimal) or `--tracker` (legible), which logs to
 Weights & Biases (`wandb.init(..., entity='miguel-faria')`). Either run `wandb login` and change the `entity` in the
-`src/train_*.py` scripts to your own account, or disable tracking by setting `USE_TENSORBOARD = False` /
+`src/trainers/train_*.py` scripts to your own account, or disable tracking by setting `USE_TENSORBOARD = False` /
 `USE_TRACKER = False` in the launcher.
 
 **GPU memory.** JAX pre-allocates GPU memory; the fraction is set with `PRECOMP_FRAC` in the launchers (and
@@ -122,7 +175,32 @@ Weights & Biases (`wandb.init(..., entity='miguel-faria')`). Either run `wandb l
 Two players (level 1) must cooperatively collect food items (level 2) placed at the fixed locations defined in
 `data/configs/layouts/lb_foraging/field_configs.yaml`. Each objective is a food location; `LIMITS` controls how many
 food items are spawned simultaneously for optimal DQN training. By default all foods require both players (full
-cooperation); set `NO_FORCE_COOP=true` for the *mixed* collaboration scenario (requires `VERSION=v2` or `v3`).
+cooperation); set `NO_FORCE_COOP=true` for the *mixed* collaboration scenario (requires `VERSION=v2`, `v3` or `jax` with the NumPy launchers; every JAX trainer supports it).
+
+#### Observation layout (`OBS_LAYOUT`, `--obs-layout legacy|fixed`)
+
+With `use_encoding=True` (all DQN trainers), the original `FoodCOOPLBForaging` observations have three encoding quirks:
+`reset` returns the plain `[row, col, level]` layout while `step` returns the one-hot one; one-hot blocks are written with
+a stride of 3 although each block is `3 + max level` long, so consecutive foods/agents overwrite each other's level bits;
+and the target food is meant to be in slot 0 but never is (a `Food` object is compared with a position). The legacy
+layout also has a different size on reset and step unless `food_level == player_level * n_agents`.
+
+`obs_layout='fixed'` (an argument of `LBForagingEnv`, `LimitedCOOPLBForaging`, `FoodCOOPLBForaging` and `LBForagingJax`)
+returns the same one-hot layout on reset and step, gives each block its own offset, puts the target food in slot 0 and
+sizes `observation_space` to match. The observation length is unchanged, so models of either layout load with the other,
+but they would read the observations wrongly: never mix them. `legacy` is the default everywhere, so existing models and
+configurations keep working.
+
+- Trainers: `train_lb_single_dqn_v2.py`, `train_lb_legible_dqn_v2.py` and the JAX trainers (`train_lb_*_dqn*_jax.py`) take
+  `--obs-layout fixed`. Models go to `models/lb_coop[_mixed]_{single,legible}[_vdn]_dqn_fixed-obs/...` and performances to
+  `train_[legible_]performances..._fixed-obs.yaml`. The legible trainer loads its optimal models from the `_fixed-obs`
+  directory, so train the optimal models with the same layout first.
+- Launchers: `OBS_LAYOUT = "fixed"` in the `[ENV]` table (optional, default `"legacy"`). It requires `VERSION = "v2"` or
+  `"jax"` for optimal agents and `VERSION = "v2"` for legible agents. The JAX launchers require `OBS_LAYOUT` and accept
+  both layouts with both versions.
+- Evaluation: `scripts/run_test_lb_legible_collaboration.py --obs-layout fixed` reads the `_fixed-obs` models and writes
+  results with a `_fixed-obs` suffix. The other LB evaluation scripts only support the legacy layout.
+- The layout has no effect on grid (CNN) observations; with `--cnn` it only changes the model and performance paths.
 
 ### 1. Optimal agents
 
@@ -139,7 +217,78 @@ requires Python 3.11 or newer for `tomllib`. TOML strings do not expand environm
 
 `VERSION` selects the training script: `v1` → `src/trainers/train_lb_single_dqn.py` (food configuration changes in cycles),
 `v2` → `src/trainers/train_lb_single_dqn_v2.py` (one model per food location, configuration changes every iteration),
-`v3` → `src/trainers/train_lb_single_dqn_v3.py` (one model for all food locations).
+`v3` → `src/trainers/train_lb_single_dqn_v3.py` (one model for all food locations),
+`jax` → `src/trainers/train_lb_single_dqn_v2_jax.py` (v2 with the training loop on the accelerator, see below; the JAX
+launcher below also runs it).
+
+#### Vectorised JAX trainers
+
+| Trainer in `src/trainers/` | Counterpart of | Trains |
+|---|---|---|
+| `train_lb_single_dqn_v2_jax.py` | `train_lb_single_dqn_v2.py` | one optimal model per food location |
+| `train_lb_single_dqn_v3_jax.py` | `train_lb_single_dqn_v3.py` | one location-agnostic optimal model (`all_foods`) |
+| `train_lb_legible_dqn_jax.py` | `train_lb_legible_dqn_v2.py` | one legible model per food location |
+| `train_lb_legible_dqn_v3_jax.py` | none (legible version of v3) | one location-agnostic legible model (`all_foods`) |
+
+Launch them with a TOML file; `VERSION = "v2"` or `"v3"` picks the trainer:
+
+```bash
+python scripts/run_train_lb_vdn_single_dqn_jax.py --config scripts/env_configs/lb_vdn_single_dqn_jax.toml
+python scripts/run_train_lb_vdn_legible_dqn_jax.py --config scripts/env_configs/lb_vdn_legible_dqn_jax_local.toml
+```
+
+The JAX TOML files have the same tables as the NumPy ones, plus `[JAX]` (`N_ENVS`, `CHUNK_STEPS`, `GRAD_STEPS`, `EPS_STEPS`) and a
+required `OBS_LAYOUT` in `[ENV]`. They drop the settings the JAX trainers do not use (`MAX_CYCLES`, `CYCLE_EPS`,
+`CYCLE_TYPE`, `USE_RENDER`). Cluster examples: `lb_vdn_single_dqn_jax_slurm_s8.toml`, `lb_vdn_legible_dqn_jax_slurm.toml`.
+Per field size there are `lb_vdn_single_dqn_jax_s{8,10,15,20}.toml` and the matching `lb_vdn_legible_dqn_jax_s{8,10,15,20}.toml`.
+Each legible one copies the field, episode length, budget (`ITERATIONS`, `EPS_STEPS`, buffer, batch, warmup, seeds), epsilon schedule, `[JAX]`
+and network settings (`ARCHITECTURE`, `USE_CNN`, `USE_DUELING`, which must match the optimal models it loads) of its optimal
+counterpart and keeps the legible settings of `lb_vdn_legible_dqn_jax_local.toml`; `tests/test_lb_jax_launchers.py` checks
+that the pairs stay in sync.
+
+Each trainer uses the same CLI (plus the options below), model paths and `.model`/checkpoint formats as its NumPy
+counterpart, so the models are interchangeable. The best success rates go to separate JAX performance files: the NumPy
+file name with a `_jax` suffix (e.g. `train_performances_vdn_2a_jax.yaml`), so the JAX and NumPy trainers do not skip each
+other's configurations. The v3 trainers draw the target food uniformly at every reset, write
+`all_foods_single_model.model` and record a single success rate per configuration in
+`train_[legible_]performances..._all_foods_jax.yaml`. The shared code is in `lb_jax_common.py` and `lb_jax_legible_common.py`.
+
+The trainers use `src/dl_envs/lb_foraging_jax` (`LBForagingJax`), a pure-JAX copy of `FoodCOOPLBForaging` whose `reset`/`step`/
+`step_autoreset` are pure functions of `(key, state, actions)`. `--n-envs` environments (default 16) are stepped together
+with `jax.vmap` and reset themselves when an episode ends. The replay buffer lives in JAX arrays. `jax.lax.scan` runs
+`--chunk-steps` vectorised steps (acting, storing and the gradient and target updates) in one jitted call, and the 100
+tests run in parallel. Extra options: `--n-envs`, `--chunk-steps`, `--grad-steps` (updates per training step),
+`--eps-steps` and `--obs-layout legacy|fixed`.
+
+- With `--n-envs > 1`, `--train-freq` and `--target-freq` count vectorised steps and `--warmup-steps` counts transitions.
+- Training stops after exactly `--iterations` episodes: the rest of the last chunk is skipped, and when several environments
+  end an episode in the step that reaches the total, only the first ones (in environment order) count.
+- With `--eps-steps N` (`EPS_STEPS`, required by the JAX launchers) epsilon follows the number of environment steps, so
+  exploration does not collapse when episodes get shorter. `N` sets the horizon for every type: epsilon reaches
+  `--final-eps` after `eps-decay × N` steps (`--eps-decay` is the fraction of `N` over which it decays, for `log` and
+  `exp` too) and stays there. Over that horizon `linear` is a straight line (v2's linear schedule with `N` steps in place
+  of `--iterations` episodes), `log` keeps v2's `1/(1 + k·t)` shape and `exp` v2's geometric shape, with `k` and the rate
+  set so they reach `--final-eps` at the horizon. Training still stops on episodes, and a warning is logged if epsilon is
+  still above `--final-eps` then (lower `EPS_STEPS`). Without `--eps-steps` epsilon follows completed episodes as in v2,
+  with v2's meaning of `--eps-decay` (`epoch` always uses v2's formula on env steps). The JAX configs use `linear`.
+- Logging happens once per chunk (`train_lb_single_dqn_v2_jax.py` accepts `--render` and `--epoch-logging`
+  for compatibility with v2 and ignores them). In wandb, `control/iteration` (the x-axis of all charts, test success
+  rate included) is the total of completed episodes so far and `control/episodes_in_chunk` the episodes finished in the
+  last chunk.
+- `legacy` observations are identical to `FoodCOOPLBForaging`, including the quirks of its encoding. `fixed` matches
+  `FoodCOOPLBForaging(obs_layout='fixed')`, so its models are interchangeable with `train_lb_single_dqn_v2.py --obs-layout fixed`
+  (both use the `_fixed-obs` paths).
+- `--buffer-smart-add` replaces random samples once the buffer is full (`--buffer-method weighted` is not implemented).
+- `train_lb_single_dqn_v3_jax.py` does not accept v3's unused cycle options. With `--improve-trained-model` it continues
+  from the best `all_foods` model (v3 stops with a `NameError`: it builds a per-location file name from an undefined
+  variable).
+- Legible trainers: the reward is the one of `train_lb_legible_dqn_v2.py` (posterior of the true target among the foods
+  spawned in the episode, `--reward simple|reward|q_vals|info`, divided by `1 - gamma` when the target is picked). The
+  non-legible agents follow the optimal model of the true target. With VDN their optimal Q-values are added to the joint
+  Q-value and their targets bootstrap from the optimal model (`r + gamma * (1 - done) * max Q_opt`) for both DQN and DDQN
+  (v2's DDQN branch leaves out the reward and the discount). The v3 legible trainer computes the optimal Q-values of each
+  candidate target with the `all_foods` model on the observation the agent would get if that food were the target. All
+  optimal models must exist, and `--n-players` must equal `--n-agents`.
 
 Models are saved to
 
@@ -170,6 +319,10 @@ For one food, the launcher retains the original `log` epsilon schedule with deca
 to `models/lb_coop[_mixed]_legible_vdn_dqn/<F>x<F>-field/2-agents/<N>-foods_2-food-level/{<timestamp>,best}/` and
 performances to `data/performances/lb_foraging/train_legible_vdn_performances_2a[_mixed].yaml`.
 
+The vectorised JAX legible trainers (`scripts/run_train_lb_vdn_legible_dqn_jax.py`, see above) use the same directories,
+but their own performance files: `train_legible_vdn_performances_2a[_mixed][_all_foods]_jax.yaml` (`_all_foods` for
+`VERSION = "v3"`).
+
 ## Training in Pursuit
 
 Hunters (`--hunters`, default 2) must jointly catch preys on a `--field-len` grid (default 10). Each objective is a
@@ -183,7 +336,7 @@ python scripts/run_train_pursuit_single_vdn_dqn.py --field-len 10 --hunters 2 --
        --iterations 1000 --episode-steps 400 --limits 1 4 --use-lower-curriculum
 ```
 
-This runs `src/train_pursuit_single_dqn.py` and saves models to
+This runs `src/trainers/train_pursuit_single_dqn.py` and saves models to
 `models/pursuit_single_vdn_dqn/<F>x<F>-field/<H>-hunters/<prey-type>-prey/{<timestamp>,best}/`
 (e.g. `best/2-preys_single_model.model`), with performances in
 `data/performances/pursuit/train_performances_<prey-type>_vdn.yaml`. `--use-general-model --curriculum-path <model>`
@@ -198,27 +351,43 @@ python scripts/run_train_pursuit_legible_vdn_dqn.py --field-len 10 --hunters 2 -
        --iterations 1000 --episode-steps 400 --limits 1 4 --legible-reward q_vals --beta 0.9 --legibility-temp 0.1
 ```
 
-This runs `src/train_pursuit_legible_dqn.py` (it exits with an error if the matching optimal model is missing) and saves
+This runs `src/trainers/train_pursuit_legible_dqn.py` (it exits with an error if the matching optimal model is missing) and saves
 models to `models/pursuit_legible_vdn_dqn/<F>x<F>-field/<H>-hunters/<prey-type>-prey/{<timestamp>,best}/`, with
 performances in `data/performances/pursuit/train_legible_performances_<prey-type>_vdn.yaml`.
 
 ## Running on a Slurm cluster
 
-Each launcher has a Slurm wrapper:
+Each DQN launcher has a Slurm wrapper:
 
 | Scenario | Optimal | Legible |
 |----------|---------|---------|
-| LB-Foraging | `scripts/run_train_lb_single_vdn_dqn_slurm_conda.sh` | `scripts/run_train_lb_legible_vdn_dqn_slurm_conda.sh` |
+| LB-Foraging | `scripts/run_train_lb_single_vdn_dqn_slurm_conda.sh <toml>` | `scripts/run_train_lb_legible_vdn_dqn_slurm_conda.sh [<toml>]` |
+| LB-Foraging, JAX trainers | `scripts/run_train_lb_single_vdn_dqn_jax_slurm_conda.sh <toml>` | `scripts/run_train_lb_legible_vdn_dqn_jax_slurm_conda.sh [<toml>]` |
 | Pursuit | `scripts/run_train_pursuit_single_vdn_slurm_conda.sh` | `scripts/run_train_pursuit_legible_vdn_slurm_conda.sh` |
 
-Adapt the `#SBATCH` header (partition, QoS, GPU type, time, mail address), the environment name and the
-host-specific paths passed to `--models-dir`, `--data-dir` and `--logs-dir` (or, for LB DQN, in
-`scripts/env_configs/lb_vdn_single_dqn_slurm.toml` and `scripts/env_configs/lb_vdn_legible_dqn_slurm.toml`), then submit with
-`sbatch scripts/<wrapper>.sh`.
+The LB-Foraging wrappers take the TOML configuration as their first argument. On cluster hosts the optimal wrapper
+requires it; there is one file per field size, `scripts/env_configs/lb_vdn_single_dqn_slurm_s{8,10,15,20}.toml`. The
+legible wrapper defaults to `scripts/env_configs/lb_vdn_legible_dqn_slurm.toml`. On other hosts the defaults are
+`lb_vdn_single_dqn.toml` and `lb_vdn_legible_dqn_local.toml`. The JAX wrappers work the same way with the `_jax` files
+(`lb_vdn_single_dqn_jax_slurm_s8.toml` as the cluster example, `lb_vdn_legible_dqn_jax_slurm.toml`,
+`lb_vdn_single_dqn_jax.toml` and `lb_vdn_legible_dqn_jax_local.toml`). The Pursuit wrappers hold their launcher options
+inline, one command per host.
 
-On supported hosts, `bash scripts/slurm_train_launcher.sh {lb_foraging|pursuit} {optimal|legible}`
-selects the wrapper and applies the host-specific GPU, time, QoS and partition settings.
-For example, `bash scripts/slurm_train_launcher.sh lb_foraging legible` submits LB-Foraging legible training.
+Adapt the `#SBATCH` header (partition, QoS, GPU type, time, mail address), the environment name and the host-specific
+paths (`--models-dir`, `--data-dir`, `--logs-dir` in the Pursuit wrappers, `MODELS_DIR`, `DATA_DIR`, `LOGS_DIR` in the
+LB-Foraging TOML files), then submit with `sbatch scripts/<wrapper>.sh [<toml>]`.
+
+On supported hosts, `bash scripts/slurm_train_launcher.sh {lb_foraging|lb_foraging_jax|pursuit} {optimal|legible} [<toml>]` selects the
+wrapper, applies the host-specific GPU, time, QoS and partition settings and passes any further arguments to the
+wrapper:
+
+```bash
+bash scripts/slurm_train_launcher.sh lb_foraging optimal scripts/env_configs/lb_vdn_single_dqn_slurm_s8.toml
+bash scripts/slurm_train_launcher.sh lb_foraging legible
+bash scripts/slurm_train_launcher.sh lb_foraging_jax optimal scripts/env_configs/lb_vdn_single_dqn_jax_slurm_s8.toml
+bash scripts/slurm_train_launcher.sh lb_foraging_jax legible
+bash scripts/slurm_train_launcher.sh pursuit optimal
+```
 
 ## Evaluation
 
@@ -241,7 +410,7 @@ that mirrors the DQN classes, so the same environments, observation handling and
 
 `SingleModelMAPPO.train_ppo(env, num_iterations, batch_size, optim_learn_rate, rng_seed, logger, cnn_shape, ...)` trains
 for `num_iterations` episodes and updates the model every `rollout_length` steps (`n_epochs` passes in minibatches of
-`batch_size`). For custom training loops like the ones in `src/train_*.py`, use the step-level methods instead:
+`batch_size`). For custom training loops like the ones in `src/trainers/train_*.py`, use the step-level methods instead:
 
 ```python
 actions, log_probs, values = mappo.select_actions(obs, cnn_shape)
@@ -271,7 +440,7 @@ cooperative task and the legibility reward.
 
 ### PPO training scripts
 
-Four scripts in `src/` train PPO agents with the same environment setup, curriculum flags (`--use-lower-model`,
+Four scripts in `src/trainers/` train PPO agents with the same environment setup, curriculum flags (`--use-lower-model`,
 `--use-higher-model`, `--improve-trained-model`, `--use-general-model`), restart options, logging and directory options
 as their DQN counterparts:
 
@@ -306,17 +475,17 @@ scripts: LB uses `mean Q`, Pursuit uses `max Q` and `make_target_grid_obs`. The 
 - With optimal Pursuit DQN models, `--cnn` is required.
 
 ```bash
-cd src
+export PYTHONPATH=$PWD/src:$PYTHONPATH
 # LB-Foraging: optimal, then legible (using the PPO optimal models)
-python train_lb_single_ppo.py --n-agents 2 --architecture v3 --iterations 2000 --batch 64 \
+python src/trainers/train_lb_single_ppo.py --n-agents 2 --architecture v3 --iterations 2000 --batch 64 \
     --player-level 1 --field-size 8 --n-food 4 --food-level 2 --steps-episode 400 --n-foods-spawn 4
-python train_lb_legible_ppo.py --n-agents 2 --architecture v3 --iterations 2000 --batch 64 --reward reward --optimal-type ppo \
+python src/trainers/train_lb_legible_ppo.py --n-agents 2 --architecture v3 --iterations 2000 --batch 64 --reward reward --optimal-type ppo \
     --player-level 1 --field-size 8 --n-food 4 --food-level 2 --steps-episode 400 --n-foods-spawn 4
 
 # Pursuit: optimal, then legible
-python train_pursuit_single_ppo.py --architecture v3 --cnn --iterations 2000 --batch 64 --hunter-classes 1 \
+python src/trainers/train_pursuit_single_ppo.py --architecture v3 --cnn --iterations 2000 --batch 64 --hunter-classes 1 \
     --hunter-ids h1 h2 --prey-ids p1 p2 --prey-type idle --field-size 10 --n-hunters-catch 2 --steps-episode 500
-python train_pursuit_legible_ppo.py --architecture v3 --cnn --iterations 2000 --batch 64 --reward info --optimal-type ppo \
+python src/trainers/train_pursuit_legible_ppo.py --architecture v3 --cnn --iterations 2000 --batch 64 --reward info --optimal-type ppo \
     --hunter-classes 1 --hunter-ids h1 h2 --prey-ids p1 p2 --prey-type idle --field-size 10 --n-hunters-catch 2 --steps-episode 500
 ```
 
@@ -372,6 +541,26 @@ An inference-only `.model` cannot be resumed as a checkpoint. Supplying a model 
 initializes a new optimizer for parameter-only files; legacy full-state files retain their saved optimizer and step.
 MAAL's separate actor files remain inference-only and are not MAAL training checkpoints.
 
+Models trained before the December 2026 fixes to the DQN losses still load, but some were trained with bugs:
+- Runs **without `--ddqn`** had broadcast TD targets: each sample bootstrapped from the batch's average next-state
+  value, and with VDN it also used the other samples' rewards. Retrain these models.
+- **Dueling** networks centred the advantages over the whole training batch instead of per state. Single-observation
+  inference gives the same output as before, but the Q-value scales seen in training differ, so retraining is
+  recommended where Q-values feed the legibility reward.
+- `MultiAgentDQN` (`multi_model_madqn.py`, one network per agent) could not train before these fixes: its VDN losses
+  took gradients with respect to the Q-values, and its independent learners indexed the batch axis instead of the
+  agent axis. Its trainers (`train_lb_dqn.py`, `train_lb_non_hierarchy_dqn.py`, `train_pursuit_dqn.py`) now run with the
+  current env and `MultiAgentDQN` APIs; they accept `--vdn`, `--models-dir` and `--logs-dir` (the LB ones also
+  `--data-dir`, and `train_lb_non_hierarchy_dqn.py` also `--ddqn`/`--dueling`). `train_lb_non_hierarchy_dqn.py` now takes
+  `--iterations` (episodes per cycle) instead of `--steps`, and `train_pursuit_dqn.py` takes `--prey-type idle|greedy|random`.
+- With `--no-force-coop`, `train_lb_single_dqn_v2.py`, `train_lb_single_dqn_v3.py`, `train_lb_legible_dqn_v2.py` and the JAX trainer tested on the
+  fully cooperative task. They now test in the mixed scenario they train on. Success rates already recorded in the
+  `*_mixed.yaml` performance files were measured on the cooperative task, so they are not comparable with new runs.
+
+The performance YAML files are updated through `dl_utilities.performance_records`. It does a locked (fcntl)
+read-modify-write and an atomic replace, so jobs sharing a file don't drop each other's entries and a shorter
+rewrite can't leave stray bytes. Missing field, food or location entries count as 0.0 instead of raising `KeyError`.
+
 ## Multiagent Active Legibility (MAAL)
 
 `src/dl_algos/maal.py` provides MAAL with centralized training and decentralized actors. Each actor chooses actions from its own flattened observation, one-hot goal, and a weighted aggregation of incoming
@@ -425,7 +614,7 @@ python scripts/train_maal_pursuit.py --policy ppo --inference rnn --iterations 1
 ```
 
 Each script holds its default configuration and initializes its environment, belief inference and DQN or PPO policy
-before calling the shared training loop in `src/train_maal.py`. They accept `--iterations`, `--episode-steps`, `--field-len`,
+before calling the shared training loop in `src/trainers/train_maal.py`. They accept `--iterations`, `--episode-steps`, `--field-len`,
 `--beta`, `--seed`, and `--models-dir`, plus `--players` and `--foods` for foraging or `--hunters` and `--preys` for
 pursuit. The original options `--episodes`, `--max-steps`, `--size`, `--agents`, `--goals`, and `--output` remain
 available as aliases; use `--help` for defaults. They sample one shared team goal each episode before resetting the

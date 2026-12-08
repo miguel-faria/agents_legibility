@@ -5,65 +5,21 @@ import sys
 import argparse
 import numpy as np
 import flax.linen as nn
-import math
-import random
 import jax
-import optax
 import time
 import json
 
-from dl_algos.dqn import EPS_TYPE
+from dl_algos.dqn import DQNetwork, EPS_TYPE
 from dl_algos.multi_model_madqn import MultiAgentDQN
 from dl_envs.pursuit.pursuit_env import PursuitEnv, Action
 from pathlib import Path
-from gymnasium.spaces.multi_discrete import MultiDiscrete
-from termcolor import colored
-from typing import List, Callable
-from flax.training.train_state import TrainState
+from gymnasium.spaces import Box, MultiDiscrete
+from typing import List
 from datetime import datetime
 
 RNG_SEED = 13042023
 TEST_RNG_SEED = 12072023
-ACTION_DIM = 5
-
-
-class PreyAgent(object):
-	
-	_decision_mode: int
-	_decision_func: Callable
-	
-	def __init__(self, decision_mode: int, decision_func: Callable = None):
-		self._decision_mode = decision_mode
-		self._decision_func = decision_func
-	
-	def act(self, obs) -> int:
-		if self._decision_mode == 0:
-			return np.random.choice(ACTION_DIM)
-		else:
-			return self._decision_func(obs)
-
-
-class StayPrey(PreyAgent):
-	
-	def act(self, obs) -> int:
-		return Action.STAY
-
-
-class OccasionalMovePrey(PreyAgent):
-	
-	_move_prob: float
-	_rng_gen: np.random.Generator
-	
-	def __init__(self, decision_mode: int, decision_func: Callable = None, move_prob: float = 0.1, rng_seed: int = 123456789):
-		super().__init__(decision_mode, decision_func)
-		self._move_prob = move_prob
-		self._rng_gen = np.random.default_rng(rng_seed)
-	
-	def act(self, obs) -> int:
-		if self._rng_gen.random() > self._move_prob:
-			return np.random.choice(ACTION_DIM - 1)
-		else:
-			return Action.STAY
+PREY_TYPES = {'idle': 0, 'greedy': 1, 'random': 2}
 
 
 def get_history_entry(obs: np.ndarray, actions: List[int], hunter_ids: List[str]) -> List:
@@ -77,134 +33,70 @@ def get_history_entry(obs: np.ndarray, actions: List[int], hunter_ids: List[str]
 	return entry
 
 
-def train_dtde_pursuit_model(agents_ids: List[str], pursuit_env: PursuitEnv, pursuit_models: MultiAgentDQN, prey_models: List[Callable], num_iterations: int,
-							 max_timesteps: int, batch_size: int, optim_learn_rate: float, tau: float, initial_eps: float, final_eps: float, eps_type: str,
-							 rng_seed: int, exploration_decay: float = 0.99, warmup: int = 0, train_freq: int = 10, target_freq: int = 1000,
-							 summary_freq: int = 1000) -> List:
-	def eps_update(update_type: int, init_eps: float, end_eps: float, decay_rate: float, step: int, max_steps: int):
-		
-		if update_type == 1:
-			return max(((final_eps - init_eps) / (max_steps * decay_rate)) * step + init_eps, end_eps)
-		elif update_type == 2:
-			return max(decay_rate ** step * init_eps, end_eps)
-		elif update_type == 3:
-			return max((1 / (1 + decay_rate * step)) * init_eps, end_eps)
-		elif update_type == 4:
-			return max((decay_rate * math.sqrt(step)) * init_eps, end_eps)
-		else:
-			print(colored('Unrecognized exploration decay type, defaulting to logarithmic decay', 'red'))
-			return max((1 / (1 + decay_rate * step)) * init_eps, end_eps)
+def get_prey_actions(pursuit_env: PursuitEnv) -> List[int]:
+	# The env pairs actions with agents in order (hunters first, then every prey), so caught preys get a STAY action
+	return [int(pursuit_env.agents[prey_id].act(pursuit_env)) if pursuit_env.agents[prey_id].alive else int(Action.STAY) for prey_id in pursuit_env.prey_ids]
+
+
+def get_hunter_actions(pursuit_models: MultiAgentDQN, obs: np.ndarray) -> List[int]:
+	actions = []
+	for hunter_idx, hunter in enumerate(pursuit_models.agent_ids):
+		agent_dqn = pursuit_models.agent_dqns[hunter]
+		q_values = agent_dqn.q_network.apply(agent_dqn.online_state.params, obs[hunter_idx])
+		actions += [int(jax.device_get(q_values.argmax(axis=-1)))]
+	return actions
+
+
+def train_dtde_pursuit_model(pursuit_env: PursuitEnv, pursuit_models: MultiAgentDQN, num_iterations: int, max_timesteps: int, batch_size: int,
+							 optim_learn_rate: float, tau: float, initial_eps: float, final_eps: float, eps_type: str, rng_seed: int,
+							 exploration_decay: float = 0.99, warmup: int = 0, train_freq: int = 10, target_freq: int = 1000, summary_freq: int = 1000) -> List:
 	
-	# recorded_obs = set()
 	history = []
-	random.seed(rng_seed)
-	np.random.seed(rng_seed)
 	rng_gen = np.random.default_rng(rng_seed)
-	key = jax.random.PRNGKey(rng_seed)
-	key, q_key = jax.random.split(key, 2)
+	n_hunters = pursuit_models.num_agents
+	n_actions = len(Action)
 	
-	obs, _, _, _ = pursuit_env.reset()
+	obs, *_ = pursuit_env.reset(seed=rng_seed)
 	for hunter in pursuit_models.agent_ids:
-		pursuiter_dqn = pursuit_models.agent_dqns[hunter]
-		hunter_idx = pursuit_models.agent_ids.index(hunter)
-		if pursuiter_dqn.online_state is None:
-			pursuiter_dqn.online_state = TrainState.create(
-				apply_fn=pursuiter_dqn.q_network.apply,
-				params=pursuiter_dqn.q_network.init(q_key, obs[hunter_idx]),
-				tx=optax.adam(learning_rate=optim_learn_rate),
-			)
-		if pursuiter_dqn.target_params is None:
-			pursuiter_dqn.target_params = pursuiter_dqn.q_network.init(q_key, obs[hunter_idx])
-	
-		pursuiter_dqn.q_network.apply = jax.jit(pursuiter_dqn.q_network.apply)
-		pursuiter_dqn.target_params = optax.incremental_update(pursuiter_dqn.online_state.params, pursuiter_dqn.target_params, 1.0)
+		pursuit_models.agent_dqns[hunter].init_network_states(rng_seed, obs[0], optim_learn_rate)
 	
 	start_time = time.time()
 	epoch = 0
-	n_agents = len(agents_ids)
-	n_hunters = len(pursuit_models.agent_ids)
-	episode_rewards = [0] * n_hunters
-	episode_start = epoch
-	
 	for it in range(num_iterations):
 		print("Iteration %d out of %d" % (it + 1, num_iterations))
 		done = False
 		episode_history = []
+		episode_rewards = np.zeros(n_hunters)
+		episode_start = epoch
 		while not done:
-			print("Epoch %d" % (epoch + 1))
 			
 			# interact with environment
 			if eps_type == 'linear':
-				eps = eps_update(EPS_TYPE[eps_type], initial_eps, final_eps, exploration_decay, it, num_iterations)
+				eps = DQNetwork.eps_update(EPS_TYPE[eps_type], initial_eps, final_eps, exploration_decay, it, num_iterations)
 			else:
-				eps = eps_update(EPS_TYPE[eps_type], initial_eps, final_eps, exploration_decay, epoch, max_timesteps)
+				eps = DQNetwork.eps_update(EPS_TYPE[eps_type], initial_eps, final_eps, exploration_decay, epoch, max_timesteps)
 			if rng_gen.random() < eps:
-				actions = []
-				prey_idx = 0
-				for a_id in agents_ids:
-					if a_id.find('prey') != -1:
-						actions += [prey_models[prey_idx](obs[0])]
-						prey_idx += 1
-					else:
-						actions += [rng_gen.choice(ACTION_DIM)]
+				hunter_actions = rng_gen.choice(n_actions, size=n_hunters).tolist()
 			else:
-				actions = []
-				prey_idx = 0
-				for a_id in agents_ids:
-					if a_id.find('prey') != -1:
-						actions += [prey_models[prey_idx](obs[0])]
-						prey_idx += 1
-					else:
-						agent_dqn = pursuit_models.agent_dqns[a_id]
-						hunter_idx = pursuit_models.agent_ids.index(a_id)
-						q_values = agent_dqn.q_network.apply(agent_dqn.online_state.params, obs[hunter_idx])
-						action = q_values.argmax(axis=-1)
-						actions += [int(jax.device_get(action))]
-						if pursuit_models.agent_dqns[a_id].use_tracker and epoch % summary_freq == 0:
-							pursuit_models.agent_dqns[a_id].summary_writer.add_scalar("charts/episodic_q_vals", float(q_values[int(action)]), epoch)
-			next_obs, rewards, finished, infos = pursuit_env.step(actions)
-			episode_history += [get_history_entry(obs, actions, pursuit_models.agent_ids)]
+				hunter_actions = get_hunter_actions(pursuit_models, obs)
+			actions = np.array(hunter_actions + get_prey_actions(pursuit_env))
+			next_obs, rewards, terminated, timeout, infos = pursuit_env.step(actions)
+			episode_history += [get_history_entry(obs, hunter_actions, pursuit_models.agent_ids)]
 			
-			# store new samples and update episode rewards
-			for hunter in pursuit_models.agent_ids:
-				hunter_idx = pursuit_models.agent_ids.index(hunter)
-				a_idx = agents_ids.index(hunter)
-				pursuit_models.agent_dqns[hunter].replay_buffer.add(obs[hunter_idx], next_obs[hunter_idx], np.array(actions[a_idx]),	# store examples
-																	rewards[a_idx], finished, infos)
-				episode_rewards[hunter_idx] += rewards[a_idx]
-				if pursuit_models.agent_dqns[hunter].use_tracker:
-					if finished:
-						print(hunter, rewards[a_idx], episode_rewards[hunter_idx])
-					pursuit_models.agent_dqns[hunter].summary_writer.add_scalar("charts/reward", rewards[a_idx], epoch)
-					pursuit_models.agent_dqns[hunter].summary_writer.add_text("logs/observation", str(obs[hunter_idx]), epoch)
-					pursuit_models.agent_dqns[hunter].summary_writer.add_text("logs/action", str(actions[hunter_idx]), epoch)
-					pursuit_models.agent_dqns[hunter].summary_writer.add_text("logs/next_observation", str(next_obs[hunter_idx]), epoch)
-			
+			# store the joint hunter transition (rewards from the env cover hunters and preys; hunters come first)
+			hunter_rewards = np.array(rewards[:n_hunters], dtype=np.float32)
+			pursuit_models.replay_buffer.add(obs, next_obs, np.array(hunter_actions), hunter_rewards, float(terminated), [infos])
+			episode_rewards += hunter_rewards
 			obs = next_obs
 			
-			# update Q-network and target network
-			if epoch > warmup:
-				if epoch % train_freq == 0:
-					pursuit_models.update_models(batch_size, epoch, start_time, summary_freq)
-				
-				if epoch % target_freq == 0:
-					for hunter in pursuit_models.agent_ids:
-						pursuit_models.agent_dqns[hunter].target_params = optax.incremental_update(pursuit_models.agent_dqns[hunter].online_state.params,
-																								   pursuit_models.agent_dqns[hunter].target_params, tau)
-				
+			# update Q-networks and target networks
+			pursuit_models.update_dqn_models(batch_size, epoch, target_freq, tau, summary_freq, train_freq, warmup)
+			
 			epoch += 1
 			sys.stdout.flush()
-			if finished:
-				for hunter in pursuit_models.agent_ids:
-					hunter_idx = pursuit_models.agent_ids.index(hunter)
-					if pursuit_models.agent_dqns[hunter].use_tracker:
-						pursuit_models.agent_dqns[hunter].summary_writer.add_scalar("charts/episodic_return", episode_rewards[hunter_idx], it)
-						pursuit_models.agent_dqns[hunter].summary_writer.add_scalar("charts/episodic_length", epoch - episode_start, it)
-						pursuit_models.agent_dqns[hunter].summary_writer.add_scalar("charts/epsilon", eps, epoch)
-				pursuit_env.reset_init_pos()
-				obs, _, _, _ = pursuit_env.reset()
-				episode_rewards = [0] * n_hunters
-				episode_start = epoch
+			if terminated or timeout:
+				print('Episode over: rewards %s\tlength %d\teps %f\telapsed %.1fs' % (str(episode_rewards.tolist()), epoch - episode_start, eps, time.time() - start_time))
+				obs, *_ = pursuit_env.reset()
 				history += [episode_history]
 				done = True
 	
@@ -248,11 +140,17 @@ def main():
 						help='Number of epochs between each log in tensorboard. Use only in combination with --tensorboard option')
 	
 	# Environment parameters
-	parser.add_argument('--hunters', dest='hunters', type=str, nargs='+', required=True, help='IDs of hunters in the environment')
+	parser.add_argument('--hunters', dest='hunters', type=str, nargs='+', required=True, help='IDs of hunters in the environment (must contain "hunter")')
 	parser.add_argument('--field-size', dest='field_lengths', type=int, nargs='+', required=True, help='Length and width of the field')
-	parser.add_argument('--preys', dest='preys', type=str, nargs='+', required=True, help='IDs of preys in the environment')
+	parser.add_argument('--preys', dest='preys', type=str, nargs='+', required=True, help='IDs of preys in the environment (must contain "prey")')
+	parser.add_argument('--prey-type', dest='prey_type', type=str, required=False, default='idle', choices=['idle', 'greedy', 'random'],
+						help='Type of prey in the environment, possible types: idle, greedy or random')
 	parser.add_argument('--n-catch', dest='n_catch', type=int, required=True, help='Number of hunters that have to surround the prey to catch it')
 	parser.add_argument('--steps-episode', dest='max_steps', type=int, required=True, help='Maximum number of steps an episode can to take')
+	
+	# Directories
+	parser.add_argument('--models-dir', dest='models_dir', type=str, default='', help='Directory to store trained models, if left blank stored in default location')
+	parser.add_argument('--logs-dir', dest='logs_dir', type=str, default='', help='Directory to store logs, if left blank stored in default location')
 	
 	args = parser.parse_args()
 	n_layers = args.n_layers
@@ -283,6 +181,7 @@ def main():
 	preys = args.preys
 	n_catch = args.n_catch
 	max_steps = args.max_steps
+	prey_type = args.prey_type
 	
 	os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
 	if not use_gpu:
@@ -304,12 +203,14 @@ def main():
 	n_hunters = len(hunters)
 	n_preys = len(preys)
 	now = datetime.now()
-	log_dir = Path(__file__).parent.absolute().parent.absolute() / 'logs'
-	data_dir = Path(__file__).parent.absolute().parent.absolute() / 'data'
-	models_dir = Path(__file__).parent.absolute().parent.absolute() / 'models'
+	home_dir = Path(__file__).parent.parent.parent.absolute()
+	log_dir = Path(args.logs_dir) if args.logs_dir != '' else home_dir / 'logs'
+	models_dir = Path(args.models_dir) if args.models_dir != '' else home_dir / 'models'
 	log_filename = ('train_pursuit_dqn_%dx%d-field_%d-hunters_%d-catch' % (field_size[0], field_size[1], n_hunters, n_catch)) + '_' + now.strftime("%Y%m%d-%H%M%S")
-	model_path = (models_dir / 'pursuit_dqn' / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-hunters' % n_hunters)) / now.strftime("%Y%m%d-%H%M%S")
+	model_path = (models_dir / 'pursuit_dqn' / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-hunters' % n_hunters) / ('%s-prey' % prey_type) /
+				  now.strftime("%Y%m%d-%H%M%S"))
 	
+	Path.mkdir(log_dir, parents=True, exist_ok=True)
 	sys.stdout = open(log_dir / (log_filename + '_log.txt'), 'a')
 	sys.stderr = open(log_dir / (log_filename + '_err.txt'), 'w')
 	
@@ -317,22 +218,20 @@ def main():
 	print('Starting Pursuit DQN Train')
 	print('##########################')
 	print('Environment setup')
-	env = PursuitEnv(hunters, preys, field_size, n_hunters, n_catch, max_steps)
+	env = PursuitEnv([(hunter, 0) for hunter in hunters], [(prey, PREY_TYPES[prey_type]) for prey in preys], field_size, sight, n_catch, max_steps,
+					 rng_seed=RNG_SEED)
 	env.seed(RNG_SEED)
-	rng_gen = np.random.default_rng(RNG_SEED)
+	obs, *_ = env.reset(seed=RNG_SEED)
 	
 	print('Setup multi-agent DQN')
-	obs_dims = [field_size[0], field_size[1], 2, 2, n_hunters + 1] * (n_hunters + n_preys)
-	agents_dqns = MultiAgentDQN(n_hunters, hunters, len(Action), n_layers, nn.relu, layer_sizes, buffer_size, gamma, MultiDiscrete(obs_dims),
-								use_gpu, dueling_dqn, use_ddqn, False, use_tensorboard, tensorboard_details)
+	# the replay buffer stores joint hunter transitions: (n_hunters, obs_dim) observations and one action per hunter
+	agents_dqns = MultiAgentDQN(n_hunters, hunters, len(Action), n_layers, nn.relu, layer_sizes, buffer_size, gamma, MultiDiscrete([len(Action)] * n_hunters),
+								Box(-np.inf, np.inf, obs.shape, dtype=np.float32), use_gpu, dueling_dqn, use_ddqn, use_vdn)
 
 	print('Starting train')
 	sys.stdout.flush()
-	# prey = PreyAgent(0)
-	prey = StayPrey(0)
-	history = train_dtde_pursuit_model(hunters + preys, env, agents_dqns, [prey.act], n_iterations, n_iterations * max_steps, batch_size, learn_rate,
-									   target_learn_rate, initial_eps, final_eps, eps_type, RNG_SEED, eps_decay, warmup, train_freq, target_freq,
-									   tensorboard_freq)
+	history = train_dtde_pursuit_model(env, agents_dqns, n_iterations, n_iterations * max_steps, batch_size, learn_rate, target_learn_rate, initial_eps,
+									   final_eps, eps_type, RNG_SEED, eps_decay, warmup, train_freq, target_freq, tensorboard_freq)
 
 	Path.mkdir(model_path, parents=True, exist_ok=True)
 	agents_dqns.save_models(('%d-catch' % n_catch), model_path)
@@ -343,46 +242,26 @@ def main():
 	sys.stdout.flush()
 	
 	print('Testing trained model')
-	env.seed(TEST_RNG_SEED)
-	rng_gen = np.random.default_rng(TEST_RNG_SEED)
-	np.random.seed(TEST_RNG_SEED)
-	init_pos_hunter = {}
-	for hunter in hunters:
-		hunter_idx = hunters.index(hunter)
-		init_pos_hunter[hunter] = (hunter_idx // n_hunters, hunter_idx % n_hunters)
-	init_pos_prey = {}
-	for prey in preys:
-		prey_idx = preys.index(prey)
-		init_pos_prey[prey] = (max(field_size[0] - (prey_idx // n_preys) - 1, 0), max(field_size[1] - (prey_idx % n_preys) - 1, 0))
-	env.spawn_hunters(init_pos_hunter)
-	env.spawn_preys(init_pos_prey)
-	obs, _, _, _ = env.reset()
+	obs, *_ = env.reset(seed=TEST_RNG_SEED)
 	epoch = 0
 	history = []
 	game_over = False
 	print(env.field)
 	while not game_over:
 		
-		actions = []
-		for a_id in agents_dqns.agent_ids:
-			agent_dqn = agents_dqns.agent_dqns[a_id]
-			a_idx = agents_dqns.agent_ids.index(a_id)
-			q_values = agent_dqn.q_network.apply(agent_dqn.online_state.params, obs[a_idx])
-			action = q_values.argmax(axis=-1)
-			action = jax.device_get(action)
-			actions += [action]
-		actions = np.array(actions)
+		hunter_actions = get_hunter_actions(agents_dqns, obs)
+		actions = np.array(hunter_actions + get_prey_actions(env))
 		print(' '.join([str(Action(action)) for action in actions]))
-		next_obs, rewards, finished, infos = env.step(actions)
-		history += [get_history_entry(obs, actions, hunters)]
+		next_obs, rewards, terminated, timeout, infos = env.step(actions)
+		history += [get_history_entry(obs, hunter_actions, hunters)]
 		obs = next_obs
 		print(env.field)
+		epoch += 1
 		
-		if finished or epoch >= max_steps:
+		if terminated or timeout:
 			game_over = True
 		
 		sys.stdout.flush()
-		epoch += 1
 	
 	print('Epochs needed to finish: %d' % epoch)
 	print('Test history:')

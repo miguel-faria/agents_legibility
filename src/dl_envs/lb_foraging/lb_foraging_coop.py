@@ -25,10 +25,11 @@ class LimitedCOOPLBForaging(LBForagingEnv):
 
 	def __init__(self, players: int, max_player_level: int, field_size: Tuple[int, int], max_food: int, sight: int, max_episode_steps: int,
 	             force_coop: bool, food_level: int, rng_seed: int, foods_pos: List = None, render_mode: List = None, use_encoding: bool = False,
-	             agent_center: bool = False, grid_observation: bool = False, use_render: bool = False):
+	             agent_center: bool = False, grid_observation: bool = False, use_render: bool = False, obs_layout: str = 'legacy'):
 
 		super().__init__(players, max_player_level, field_size, max_food, sight, max_episode_steps, force_coop, max_food_lvl=food_level,
-		                 render_mode=render_mode, use_encoding=use_encoding, agent_center=agent_center, grid_observation=grid_observation, use_render=use_render)
+		                 render_mode=render_mode, use_encoding=use_encoding, agent_center=agent_center, grid_observation=grid_observation, use_render=use_render,
+		                 obs_layout=obs_layout)
 
 		self.reward_range = (MOVE_REWARD, REWARD_PICK)
 		self.seed(rng_seed)
@@ -153,8 +154,12 @@ class LimitedCOOPLBForaging(LBForagingEnv):
 		raw_obs = [self.make_obs(p) for p in self._players]
 		info = {}
 
+		legacy = self._obs_layout == 'legacy'
+		food_level = self._max_food_lvl if legacy else self.encoded_food_level
+		food_stride = 3 if legacy else 3 + food_level
+		agent_stride = 3 if legacy else 3 + self._max_player_level
 		for a_idx in range(self._n_agents):
-			food_obs = ([-1, -1, 1] + [0] * self._max_food_lvl) * self._max_spawn_food
+			food_obs = ([-1, -1, 1] + [0] * food_level) * self._max_spawn_food
 			agent_obs = ([-1, -1, 1] + [0] * self._max_player_level) * self._n_agents
 			p_obs = raw_obs[a_idx]
 			seen_agents = tuple([p for p in p_obs.players if p.is_self] + [p for p in p_obs.players if not p.is_self])
@@ -167,10 +172,10 @@ class LimitedCOOPLBForaging(LBForagingEnv):
 					f_row, f_col = food.position
 				food_lvl = food.level
 				idx = self._foods_pos.index(food.position)
-				food_obs[3 * idx] = f_row
-				food_obs[3 * idx + 1] = f_col
-				food_obs[3 * idx + 2] = 0
-				food_obs[3 * idx + food_lvl + 2] = 1
+				food_obs[food_stride * idx] = f_row
+				food_obs[food_stride * idx + 1] = f_col
+				food_obs[food_stride * idx + 2] = 0
+				food_obs[food_stride * idx + food_lvl + 2] = 1
 
 			for idx in range(n_seen_agents):
 				if self._agent_center:
@@ -178,10 +183,10 @@ class LimitedCOOPLBForaging(LBForagingEnv):
 				else:
 					a_row, a_col = seen_agents[idx].position
 				agent_lvl = seen_agents[idx].level
-				agent_obs[3 * idx] = a_row
-				agent_obs[3 * idx + 1] = a_col
-				agent_obs[3 * idx + 2] = 0
-				agent_obs[3 * idx + agent_lvl + 2] = 1
+				agent_obs[agent_stride * idx] = a_row
+				agent_obs[agent_stride * idx + 1] = a_col
+				agent_obs[agent_stride * idx + 2] = 0
+				agent_obs[agent_stride * idx + agent_lvl + 2] = 1
 
 			obs += [food_obs + agent_obs]
 
@@ -216,7 +221,7 @@ class LimitedCOOPLBForaging(LBForagingEnv):
 		self._current_step = 0
 		self._game_over = False
 		
-		obs, _, _, _, info = self.make_gym_obs()
+		obs, _, _, _, info = self.make_reset_obs()
 		return obs, info
 
 	def step(self, actions: List[int]) -> Tuple[np.ndarray, np.ndarray, bool, bool, dict[str, Any]]:
@@ -274,10 +279,12 @@ class FoodCOOPLBForaging(LimitedCOOPLBForaging):
 
 	def __init__(self, players: int, max_player_level: int, field_size: Tuple[int, int], max_food: int, sight: int, max_episode_steps: int,
 	             force_coop: bool, food_level: int, rng_seed: int, foods_pos: List = None, objective: Tuple = None, render_mode: List = None,
-	             use_encoding: bool = False, agent_center: bool = False, grid_observation: bool = False, use_render: bool = False):
+	             use_encoding: bool = False, agent_center: bool = False, grid_observation: bool = False, use_render: bool = False,
+	             obs_layout: str = 'legacy'):
 
 		super().__init__(players, max_player_level, field_size, max_food, sight, max_episode_steps, force_coop, food_level, rng_seed, foods_pos,
-		                 render_mode, use_encoding, agent_center=agent_center, grid_observation=grid_observation, use_render=use_render)
+		                 render_mode, use_encoding, agent_center=agent_center, grid_observation=grid_observation, use_render=use_render,
+		                 obs_layout=obs_layout)
 
 		if objective is None:
 			self._obj_food_pos = self._foods_pos[self.np_random.choice(len(self._foods_pos))]
@@ -295,7 +302,9 @@ class FoodCOOPLBForaging(LimitedCOOPLBForaging):
 			field_y = self._field.shape[0]
 
 			max_food = self._max_spawn_food
-			max_food_level = self._max_player_level * len(self._players)
+			# the 'fixed' layout sizes the food blocks as the observations do (the legacy space only matches them when
+			# food_level == max_player_level * n_players)
+			max_food_level = self._max_player_level * len(self._players) if self._obs_layout == 'legacy' else self.encoded_food_level
 
 			if self._use_encoding:
 				min_obs = [-1, -1, 0, *[0] * max_food_level] * max_food + [-1, -1, 0, *[0] * self._max_player_level] * len(self._players) + [-1, -1]
@@ -531,8 +540,12 @@ class FoodCOOPLBForaging(LimitedCOOPLBForaging):
 		raw_obs = [self.make_obs(p) for p in self._players]
 		info = {}
 
+		legacy = self._obs_layout == 'legacy'
+		food_level = self._max_food_lvl if legacy else self.encoded_food_level
+		food_stride = 3 if legacy else 3 + food_level
+		agent_stride = 3 if legacy else 3 + self._max_player_level
 		for a_idx in range(self._n_agents):
-			food_obs = ([-(self._sight + 1), -(self._sight + 1), 1] + [0] * self._max_food_lvl) * self._max_spawn_food
+			food_obs = ([-(self._sight + 1), -(self._sight + 1), 1] + [0] * food_level) * self._max_spawn_food
 			agent_obs = ([-(self._sight + 1), -(self._sight + 1), 1] + [0] * self._max_player_level) * self._n_agents
 			p_obs = raw_obs[a_idx]
 			seen_agents = tuple([p for p in p_obs.players if p.is_self] + [p for p in p_obs.players if not p.is_self])
@@ -545,7 +558,9 @@ class FoodCOOPLBForaging(LimitedCOOPLBForaging):
 				else:
 					f_row, f_col = food.position
 				food_lvl = food.level
-				if food == self._obj_food_pos:
+				# legacy: comparing the Food object with a position is never true, so the target food is not put in slot 0
+				is_target = (food == self._obj_food_pos) if legacy else (tuple(food.position) == tuple(self._obj_food_pos))
+				if is_target:
 					idx = 0
 				else:
 					obj_idx = self.food_pos.index(self._obj_food_pos)
@@ -554,10 +569,10 @@ class FoodCOOPLBForaging(LimitedCOOPLBForaging):
 						idx = food_idx + 1
 					else:
 						idx = food_idx
-				food_obs[3 * idx] = f_row
-				food_obs[3 * idx + 1] = f_col
-				food_obs[3 * idx + 2] = 0
-				food_obs[3 * idx + food_lvl + 2] = 1
+				food_obs[food_stride * idx] = f_row
+				food_obs[food_stride * idx + 1] = f_col
+				food_obs[food_stride * idx + 2] = 0
+				food_obs[food_stride * idx + food_lvl + 2] = 1
 
 			for idx in range(n_seen_agents):
 				if self._agent_center:
@@ -565,10 +580,10 @@ class FoodCOOPLBForaging(LimitedCOOPLBForaging):
 				else:
 					a_row, a_col = seen_agents[idx].position
 				agent_lvl = seen_agents[idx].level
-				agent_obs[3 * idx] = a_row
-				agent_obs[3 * idx + 1] = a_col
-				agent_obs[3 * idx + 2] = 0
-				agent_obs[3 * idx + agent_lvl + 2] = 1
+				agent_obs[agent_stride * idx] = a_row
+				agent_obs[agent_stride * idx + 1] = a_col
+				agent_obs[agent_stride * idx + 2] = 0
+				agent_obs[agent_stride * idx + agent_lvl + 2] = 1
 
 			if self._agent_center:
 				t_pos = self.get_centered_pos(self._players[a_idx].position, self._obj_food_pos)

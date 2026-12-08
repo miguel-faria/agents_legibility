@@ -164,8 +164,8 @@ class MultiAgentDQN(object):
 				else:
 					finished = np.zeros(self._num_agents)
 				
-				# store new samples and update episode rewards
-				self._replay_buffer.add(obs, next_obs, actions, rewards, finished, [infos])
+				# store new samples and update episode rewards (the buffer keeps one done flag per joint transition)
+				self._replay_buffer.add(obs, next_obs, actions, rewards, finished[0], [infos])
 				for a_idx in range(self._num_agents):
 					a_id = self._agent_ids[a_idx]
 					episode_rewards[a_idx] += rewards[a_idx]
@@ -194,45 +194,43 @@ class MultiAgentDQN(object):
 									step=(it + start_record_it))
 						print("Agent %s episode over:\tReward: %f\tLength: %d" % (self._agent_ids[a_idx], episode_rewards[a_idx], epoch - episode_start))
 	
+	def _vdn_update(self, q_state: List[TrainState], target_state_params: List[flax.core.FrozenDict], observations: jnp.ndarray, actions: jnp.ndarray,
+					next_observations: jnp.ndarray, rewards: jnp.ndarray, dones: jnp.ndarray, use_ddqn: bool):
+		"""
+		One VDN gradient step: Q_tot = sum_i Q_i(o_i, a_i) regressed on sum_i (r_i + gamma * (1 - done) * V_i(o'_i)), each agent's network
+		updated with the gradient of the joint loss with respect to its own parameters.
+		"""
+		n_obs = observations.shape[0]
+		next_q_value = jnp.zeros((n_obs, 1))
+		for idx in range(self._num_agents):
+			agent_dqn = self._agent_dqns[self._agent_ids[idx]]
+			agent_rewards = rewards[:, idx].reshape(-1, 1)
+			if use_ddqn:
+				next_q_value += agent_dqn.compute_ddqn_targets(dones, next_observations[:, idx], agent_rewards, target_state_params[idx], q_state[idx].params)
+			else:
+				next_q_value += agent_dqn.compute_dqn_targets(dones, next_observations[:, idx], agent_rewards, target_state_params[idx])
+		next_q_value = jax.lax.stop_gradient(next_q_value)
+
+		def loss_fn(params_list: List[flax.core.FrozenDict]):
+			q_vals = jnp.zeros((n_obs, 1))
+			for idx in range(self._num_agents):
+				qa = self._agent_dqns[self._agent_ids[idx]].q_network.apply(params_list[idx], observations[:, idx])
+				q_vals += jnp.take_along_axis(qa, actions[:, idx].reshape(-1, 1).astype(jnp.int32), axis=-1)
+			return ((q_vals - next_q_value) ** 2).mean(), q_vals
+
+		(loss_value, q_vals), grads = jax.value_and_grad(loss_fn, has_aux=True)([state.params for state in q_state])
+		new_q_states = [state.apply_gradients(grads=agent_grads) for state, agent_grads in zip(q_state, grads)]
+		return loss_value, q_vals, new_q_states
+
 	@partial(jit, static_argnums=(0,))
 	def compute_vdn_dqn_loss(self, q_state: List[TrainState], target_state_params: List[flax.core.FrozenDict], observations: jnp.ndarray, actions: jnp.ndarray,
 							 next_observations: jnp.ndarray, rewards: jnp.ndarray, dones: jnp.ndarray):
-		n_obs = len(observations)
-		next_q_value = jnp.zeros(n_obs)
-		q_vals = jnp.zeros(n_obs)
-		for idx in range(self._num_agents):
-			next_q_value += self._agent_dqns[self._agent_ids[idx]].compute_dqn_targets(dones, next_observations[:, idx], rewards[:, idx].reshape(-1, 1),
-																					   target_state_params[idx])
-			qa = self._agent_dqns[self._agent_ids[idx]].q_network.apply(q_state[idx].params, observations[:, idx])
-			q_vals += qa[np.arange(qa.shape[0]), actions[:, idx].squeeze()]
-		q_vals = q_vals.reshape(-1, 1)
-		# next_q_value = next_q_value / n_agents
-		
-		new_q_states = []
-		loss_value, grads = jax.value_and_grad(optax.l2_loss)(q_vals, next_q_value)
-		for idx in range(len(q_state)):
-			new_q_states.append(q_state[idx].apply_gradients(grads=grads))
-		return loss_value, q_vals, new_q_states
-	
+		return self._vdn_update(q_state, target_state_params, observations, actions, next_observations, rewards, dones, use_ddqn=False)
+
 	@partial(jit, static_argnums=(0,))
 	def compute_vdn_ddqn_loss(self, q_state: List[TrainState], target_state_params: List[flax.core.FrozenDict], observations: jnp.ndarray, actions: jnp.ndarray,
 							 next_observations: jnp.ndarray, rewards: jnp.ndarray, dones: jnp.ndarray):
-		n_obs = len(observations)
-		next_q_value = jnp.zeros(n_obs)
-		q_vals = jnp.zeros(n_obs)
-		for idx in range(self._num_agents):
-			next_q_value += self._agent_dqns[self._agent_ids[idx]].compute_ddqn_targets(dones, next_observations[:, idx], rewards[:, idx].reshape(-1, 1),
-																						target_state_params[idx], q_state[idx].params)
-			qa = self._agent_dqns[self._agent_ids[idx]].q_network.apply(q_state[idx].params, observations[:, idx])
-			q_vals += qa[np.arange(qa.shape[0]), actions[:, idx].squeeze()]
-		q_vals = q_vals.reshape(-1, 1)
-		# next_q_value = next_q_value / n_agents
-		
-		new_q_states = []
-		loss_value, grads = jax.value_and_grad(optax.l2_loss)(q_vals, next_q_value)
-		for idx in range(len(q_state)):
-			new_q_states.append(q_state[idx].apply_gradients(grads=grads))
-		return loss_value, q_vals, new_q_states
+		return self._vdn_update(q_state, target_state_params, observations, actions, next_observations, rewards, dones, use_ddqn=True)
 		
 	def update_dqn_models(self, batch_size: int, epoch: int, target_freq: int, tau: float, tensorboard_frequency: int, train_freq: int, warmup: int,
 						  use_tracker: bool = False, performance_tracker: Optional[Run] = None, tracker_panel: str = ''):
@@ -265,11 +263,15 @@ class MultiAgentDQN(object):
 							}, step=epoch)
 					
 				else:
+					# Independent learners: each agent trains on its own slice (axis 1) of the joint transitions
 					losses = []
 					for a_idx in range(self._num_agents):
 						a_id = self._agent_ids[a_idx]
-						loss = self._agent_dqns[a_id].update_online_model(observations[a_idx], actions[a_idx], next_observations[a_idx], rewards[a_idx], dones[a_idx])
+						loss = self._agent_dqns[a_id].update_online_model(observations[:, a_idx], actions[:, a_idx], next_observations[:, a_idx], rewards[:, a_idx],
+																		  dones)
 						losses += [loss]
+						if use_tracker and epoch % tensorboard_frequency == 0:
+							performance_tracker.log({tracker_panel + '_' + a_id + "-charts/losses/td_loss": loss}, step=epoch)
 					
 			if epoch % target_freq == 0:
 				for a_id in self._agent_ids:

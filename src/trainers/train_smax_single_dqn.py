@@ -344,7 +344,7 @@ def main():
 		return
 	
 	now = datetime.now()
-	home_dir = Path(__file__).parent.absolute().parent.absolute()
+	home_dir = Path(__file__).parent.parent.parent.absolute()
 	log_dir = Path(args.logs_dir) if args.logs_dir != '' else home_dir / 'logs'
 	data_dir = Path(args.data_dir) if args.data_dir != '' else home_dir / 'data'
 	models_dir = Path(args.models_dir) if args.models_dir != '' else home_dir / 'models'
