@@ -18,7 +18,7 @@ BUFFER_SMART_ADD = false
 # Training configuration parameters
 [TRAIN]
 MAX_CYCLES = 100
-ITERATIONS = 15000
+ITERATIONS = 7500
 BATCH_SIZE = 64
 TRAIN_FREQ = 1
 TARGET_FREQ = 10
@@ -52,8 +52,8 @@ IMPROVE_TRAINED_MODEL = false
 # LB foraging environment configuration parameters
 [ENV]
 N_FOODS = 8
-FIELD_LEN = 10
-EPISODE_STEPS = 600
+FIELD_LEN = 8
+EPISODE_STEPS = 500
 PLAYER_LEVEL = 1
 FOOD_LVL = 2
 USE_RENDER = false

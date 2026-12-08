@@ -50,7 +50,7 @@ esac
 
 case "$host" in
   artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*|a0[1-7]|slurm|a0[1-7]-*|slurm-*)
-    python "$script_path"/run_train_lb_vdn_single_dqn.py --config "$script_path"/env_configs/lb_vdn_single_dqn_slurm.toml
+    python "$script_path"/run_train_lb_vdn_single_dqn.py --config "$script_path"/env_configs/lb_vdn_single_dqn_slurm_s20.toml
     ;;
   *)
     python "$script_path"/run_train_lb_vdn_single_dqn.py --config "$script_path"/env_configs/lb_vdn_single_dqn.toml
