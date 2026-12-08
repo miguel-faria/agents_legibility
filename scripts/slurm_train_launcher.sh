@@ -3,9 +3,11 @@
 # Submit a training job for a specific environment and agent type with GPU, time, QoS and partition settings for the
 # current supported host.
 #
-# Usage: bash scripts/slurm_train_launcher.sh {lb_foraging|lb_foraging_jax|pursuit} {optimal|legible} [wrapper arguments]
-# lb_foraging_jax runs the vectorised JAX trainers (run_train_lb_vdn_{single,legible}_dqn_jax.py).
-# Extra arguments are passed to the wrapper (for LB-Foraging: the TOML configuration; required for lb_foraging[_jax] optimal).
+# Usage: bash scripts/slurm_train_launcher.sh {lb_foraging|lb_foraging_jax|pursuit|pursuit_jax} {optimal|legible} [wrapper arguments]
+# lb_foraging_jax and pursuit_jax run the vectorised JAX trainers (run_train_lb_vdn_{single,legible}_dqn_jax.py,
+# run_train_pursuit_{single,legible}_vdn_dqn_jax.py).
+# Extra arguments are passed to the wrapper (for LB-Foraging and pursuit_jax: the TOML configuration; required for
+# lb_foraging[_jax] optimal).
 #
 # Examples (from the repository root):
 #   bash scripts/slurm_train_launcher.sh lb_foraging optimal scripts/env_configs/lb_vdn_single_dqn_slurm_s8.toml
@@ -14,11 +16,13 @@
 #   bash scripts/slurm_train_launcher.sh lb_foraging_jax legible
 #   bash scripts/slurm_train_launcher.sh pursuit optimal
 #   bash scripts/slurm_train_launcher.sh pursuit legible
+#   bash scripts/slurm_train_launcher.sh pursuit_jax optimal
+#   bash scripts/slurm_train_launcher.sh pursuit_jax legible scripts/env_configs/pursuit_vdn_legible_dqn_jax_slurm.toml
 
 set -euo pipefail
 
 if [ "$#" -lt 2 ]; then
-  echo "Usage: $0 {lb_foraging|lb_foraging_jax|pursuit} {optimal|legible} [wrapper arguments]" >&2
+  echo "Usage: $0 {lb_foraging|lb_foraging_jax|pursuit|pursuit_jax} {optimal|legible} [wrapper arguments]" >&2
   exit 1
 fi
 
@@ -29,9 +33,11 @@ case "$1:$2" in
   lb_foraging_jax:legible) job_script=run_train_lb_legible_vdn_dqn_jax_slurm_conda.sh ;;
   pursuit:optimal) job_script=run_train_pursuit_single_vdn_slurm_conda.sh ;;
   pursuit:legible) job_script=run_train_pursuit_legible_vdn_slurm_conda.sh ;;
+  pursuit_jax:optimal) job_script=run_train_pursuit_single_vdn_dqn_jax_slurm_conda.sh ;;
+  pursuit_jax:legible) job_script=run_train_pursuit_legible_vdn_dqn_jax_slurm_conda.sh ;;
   *)
     echo "Invalid environment or agent type: $1 $2" >&2
-    echo "Usage: $0 {lb_foraging|lb_foraging_jax|pursuit} {optimal|legible} [wrapper arguments]" >&2
+    echo "Usage: $0 {lb_foraging|lb_foraging_jax|pursuit|pursuit_jax} {optimal|legible} [wrapper arguments]" >&2
     exit 1
     ;;
 esac

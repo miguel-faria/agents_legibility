@@ -14,7 +14,7 @@ fulfilled by a subset of team members.
 
 | Path | Contents |
 |------|----------|
-| `src/dl_envs/` | Environments: `lb_foraging` (cooperative Level-Based Foraging), `lb_foraging_jax` (pure-JAX copy of the cooperative LB-Foraging env, usable with `vmap`/`lax.scan`), `pursuit` (predator–prey / pursuit-evasion), plus `toxic_waste` and `robot_warehouse` |
+| `src/dl_envs/` | Environments: `lb_foraging` (cooperative Level-Based Foraging), `lb_foraging_jax` (pure-JAX copy of the cooperative LB-Foraging env, usable with `vmap`/`lax.scan`), `pursuit` (predator–prey / pursuit-evasion), `pursuit_jax` (pure-JAX target pursuit env based on `TargetPursuitEnv` with its bugs fixed, usable with `vmap`/`lax.scan`; not compatible with NumPy pursuit models), plus `toxic_waste` and `robot_warehouse` |
 | `src/dl_algos/` | JAX/Flax deep RL algorithms: `dqn.py` (DQN, double/dueling DQN), `single_model_madqn.py` (shared-model multi-agent DQN with optional VDN), `multi_model_madqn.py`, `q_networks.py` |
 | `src/dl_utilities/` | Replay buffers and helper utilities |
 | `src/agents/` | Agent wrappers, including theory-of-mind agents used when testing legible collaboration |
@@ -111,6 +111,8 @@ to `models/`, `logs/` and `data/performances/` in the repository root.
 | LB-Foraging | optimal, one network per agent | DQN | the trainer directly (no launcher) | `train_lb_dqn.py`, `train_lb_non_hierarchy_dqn.py` |
 | Pursuit | optimal | DQN | `python scripts/run_train_pursuit_single_vdn_dqn.py` | `train_pursuit_single_dqn.py` |
 | Pursuit | legible | DQN | `python scripts/run_train_pursuit_legible_vdn_dqn.py` | `train_pursuit_legible_dqn.py` |
+| Pursuit | optimal | DQN, vectorised JAX (`PursuitJax`) | `python scripts/run_train_pursuit_single_vdn_dqn_jax.py --config <toml>` | `train_pursuit_single_dqn_jax.py` |
+| Pursuit | legible | DQN, vectorised JAX (`PursuitJax`) | `python scripts/run_train_pursuit_legible_vdn_dqn_jax.py --config <toml>` | `train_pursuit_legible_dqn_jax.py` |
 | Pursuit | optimal | PPO | `python scripts/run_train_pursuit_single_ppo.py` | `train_pursuit_single_ppo.py` |
 | Pursuit | legible | PPO | `python scripts/run_train_pursuit_legible_ppo.py` | `train_pursuit_legible_ppo.py` |
 | Pursuit | optimal, one network per agent | DQN | the trainer directly (no launcher) | `train_pursuit_dqn.py` |
@@ -355,6 +357,40 @@ This runs `src/trainers/train_pursuit_legible_dqn.py` (it exits with an error if
 models to `models/pursuit_legible_vdn_dqn/<F>x<F>-field/<H>-hunters/<prey-type>-prey/{<timestamp>,best}/`, with
 performances in `data/performances/pursuit/train_legible_performances_<prey-type>_vdn.yaml`.
 
+### Vectorised JAX trainers
+
+`src/trainers/train_pursuit_single_dqn_jax.py` and `src/trainers/train_pursuit_legible_dqn_jax.py` train on the pure-JAX
+`PursuitJax` env (`src/dl_envs/pursuit_jax/`), with the vectorised loop of the LB-Foraging JAX trainers (shared code in
+`src/trainers/pursuit_jax_common.py`). Their launchers read a TOML configuration (`[DQN]`, `[TRAIN]`, `[JAX]` and `[ENV]`
+tables, the `[JAX]` table as in the LB-Foraging JAX configs) and run the trainer once per number of preys in `ENV.LIMITS`
+(from the largest with `USE_HIGHER_CURRICULUM`), with the launcher's own interpreter:
+
+```bash
+python scripts/run_train_pursuit_single_vdn_dqn_jax.py --config scripts/env_configs/pursuit_vdn_single_dqn_jax_local.toml
+python scripts/run_train_pursuit_legible_vdn_dqn_jax.py --config scripts/env_configs/pursuit_vdn_legible_dqn_jax_local.toml
+```
+
+`ENV` holds `FIELD_LEN`, `EPISODE_STEPS`, `N_CATCH` (hunters needed for a catch), `CATCH_REWARD`, `PREY_TYPE` and `LIMITS`;
+hunter and prey ids are generated from `DQN.N_AGENTS` and the number of preys. `TRAIN.CURRICULUM_PATH` (empty for none) warm-starts
+every run from a given model. Keep each legible config's field, environment, network and directory settings equal to its optimal
+counterpart (`OPT_VDN` = the optimal `USE_VDN`; checked by `tests/test_pursuit_jax_launchers.py`). The `_slurm` configs use
+the cluster directories.
+
+They take the NumPy trainers' flags (minus the unused ones) plus `--n-envs`, `--chunk-steps`, `--grad-steps`,
+`--eps-steps`, `--seeds` and `--max-preys` (upper bound for `--use-higher-model`). Each reset draws a uniformly random
+target; training stops after exactly `--iterations` episodes. Differences to the NumPy trainers:
+
+- `PursuitJax` fixes the bugs of the NumPy env, so the models are **not** compatible with the NumPy pursuit models;
+- without `--cnn` the hunters see `PursuitJax`'s vector observations;
+- `--use-higher-model` works;
+- the legible trainer uses `--prey-type` for the preys (the NumPy one always uses random preys), and the legibility
+  posterior is computed over the preys alive at that step.
+
+Models go to `models/pursuit_{single,legible}[_vdn]_dqn_jax/<F>x<F>-field/<H>-hunters/<prey-type>-prey/{<seed>/<timestamp>,best}/<n>-preys_single_model.model`
+and performances to `data/performances/pursuit/train[_legible]_performances_<prey-type>[_vdn]_jax.yaml`. The legible
+trainer loads the optimal model from `pursuit_single[_vdn]_dqn_jax/.../best/` (`--use-opt-vdn` picks the VDN one) and
+exits if it is missing.
+
 ## Running on a Slurm cluster
 
 Each DQN launcher has a Slurm wrapper:
@@ -364,20 +400,22 @@ Each DQN launcher has a Slurm wrapper:
 | LB-Foraging | `scripts/run_train_lb_single_vdn_dqn_slurm_conda.sh <toml>` | `scripts/run_train_lb_legible_vdn_dqn_slurm_conda.sh [<toml>]` |
 | LB-Foraging, JAX trainers | `scripts/run_train_lb_single_vdn_dqn_jax_slurm_conda.sh <toml>` | `scripts/run_train_lb_legible_vdn_dqn_jax_slurm_conda.sh [<toml>]` |
 | Pursuit | `scripts/run_train_pursuit_single_vdn_slurm_conda.sh` | `scripts/run_train_pursuit_legible_vdn_slurm_conda.sh` |
+| Pursuit, JAX trainers | `scripts/run_train_pursuit_single_vdn_dqn_jax_slurm_conda.sh [<toml>]` | `scripts/run_train_pursuit_legible_vdn_dqn_jax_slurm_conda.sh [<toml>]` |
 
 The LB-Foraging wrappers take the TOML configuration as their first argument. On cluster hosts the optimal wrapper
 requires it; there is one file per field size, `scripts/env_configs/lb_vdn_single_dqn_slurm_s{8,10,15,20}.toml`. The
 legible wrapper defaults to `scripts/env_configs/lb_vdn_legible_dqn_slurm.toml`. On other hosts the defaults are
 `lb_vdn_single_dqn.toml` and `lb_vdn_legible_dqn_local.toml`. The JAX wrappers work the same way with the `_jax` files
 (`lb_vdn_single_dqn_jax_slurm_s8.toml` as the cluster example, `lb_vdn_legible_dqn_jax_slurm.toml`,
-`lb_vdn_single_dqn_jax.toml` and `lb_vdn_legible_dqn_jax_local.toml`). The Pursuit wrappers hold their launcher options
+`lb_vdn_single_dqn_jax.toml` and `lb_vdn_legible_dqn_jax_local.toml`). The Pursuit JAX wrappers take an optional TOML too, defaulting to
+`pursuit_vdn_{single,legible}_dqn_jax_slurm.toml` on cluster hosts and `pursuit_vdn_{single,legible}_dqn_jax_local.toml` elsewhere. The NumPy Pursuit wrappers hold their launcher options
 inline, one command per host.
 
 Adapt the `#SBATCH` header (partition, QoS, GPU type, time, mail address), the environment name and the host-specific
 paths (`--models-dir`, `--data-dir`, `--logs-dir` in the Pursuit wrappers, `MODELS_DIR`, `DATA_DIR`, `LOGS_DIR` in the
 LB-Foraging TOML files), then submit with `sbatch scripts/<wrapper>.sh [<toml>]`.
 
-On supported hosts, `bash scripts/slurm_train_launcher.sh {lb_foraging|lb_foraging_jax|pursuit} {optimal|legible} [<toml>]` selects the
+On supported hosts, `bash scripts/slurm_train_launcher.sh {lb_foraging|lb_foraging_jax|pursuit|pursuit_jax} {optimal|legible} [<toml>]` selects the
 wrapper, applies the host-specific GPU, time, QoS and partition settings and passes any further arguments to the
 wrapper:
 
@@ -387,6 +425,8 @@ bash scripts/slurm_train_launcher.sh lb_foraging legible
 bash scripts/slurm_train_launcher.sh lb_foraging_jax optimal scripts/env_configs/lb_vdn_single_dqn_jax_slurm_s8.toml
 bash scripts/slurm_train_launcher.sh lb_foraging_jax legible
 bash scripts/slurm_train_launcher.sh pursuit optimal
+bash scripts/slurm_train_launcher.sh pursuit_jax optimal
+bash scripts/slurm_train_launcher.sh pursuit_jax legible
 ```
 
 ## Evaluation

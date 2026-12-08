@@ -39,6 +39,8 @@ class SlurmTrainLauncherTests(unittest.TestCase):
 			('lb_foraging_jax', 'legible'): 'run_train_lb_legible_vdn_dqn_jax_slurm_conda.sh',
 			('pursuit', 'optimal'): 'run_train_pursuit_single_vdn_slurm_conda.sh',
 			('pursuit', 'legible'): 'run_train_pursuit_legible_vdn_slurm_conda.sh',
+			('pursuit_jax', 'optimal'): 'run_train_pursuit_single_vdn_dqn_jax_slurm_conda.sh',
+			('pursuit_jax', 'legible'): 'run_train_pursuit_legible_vdn_dqn_jax_slurm_conda.sh',
 		}
 		hosts = {
 			'artemis': ['--gres=gpu:1', '--time=5-00:00:00', '--qos=gpu-long', '--partition=a6000'],
@@ -67,7 +69,7 @@ class SlurmTrainLauncherTests(unittest.TestCase):
 	def test_invalid_arguments_and_hosts_do_not_submit(self):
 		for host, args in (
 			('artemis', ()), ('artemis', ('lb_foraging',)),
-			('artemis', ('unknown', 'optimal')), ('artemis', ('pursuit', 'unknown')), ('artemis', ('pursuit_jax', 'optimal')),
+			('artemis', ('unknown', 'optimal')), ('artemis', ('pursuit', 'unknown')), ('artemis', ('pursuit_numpy', 'optimal')),
 			('unknown', ('pursuit', 'legible')), ('a08', ('lb_foraging', 'optimal')),
 		):
 			with self.subTest(host=host, args=args):
