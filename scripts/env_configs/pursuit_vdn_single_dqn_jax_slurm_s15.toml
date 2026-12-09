@@ -1,0 +1,71 @@
+# Pursuit optimal DQN training config file for the vectorised JAX trainer (src/trainers/train_pursuit_single_dqn_jax.py), on the cluster
+
+# DQN model configuration parameters
+[DQN]
+N_AGENTS = 2
+ARCHITECTURE = "v3"
+BUFFER_SIZE = 10000
+GAMMA = 0.9
+USE_DUELING = true
+USE_DDQN = true
+# false: vector observations and an MLP
+USE_CNN = true
+USE_VDN = true
+BUFFER_METHOD = "uniform"
+BUFFER_SMART_ADD = false
+
+# Training configuration parameters
+[TRAIN]
+ITERATIONS = 15000
+BATCH_SIZE = 64
+TRAIN_FREQ = 1
+TARGET_FREQ = 10
+ONLINE_LR = 0.0001
+TARGET_LR = 0.1
+START_EPS = 1.0
+FINAL_EPS = 0.05
+EPS_DECAY = 0.75
+EPS_TYPE = "linear"
+USE_GPU = true
+USE_TRACKER = true
+RESTART = false
+DEBUG = false
+RESTART_INFO = ["20230724-171745", "2-preys", "2"]
+PRECOMP_FRAC = 0.3
+SEEDS = [20261208, 20261209, 20261210, 20261211, 20261212]
+WARMUP = 800
+USE_SHELL = false
+DATA_DIR = "/cfs/home/u001669/research/agent_legibility/data"
+TRACKER_DIR = ""
+LOGS_DIR = "/cfs/home/u001669/research/agent_legibility/logs/lb-foraging"
+MODELS_DIR = "/cfs/home/u001669/research/agent_legibility/models"
+# An empty string uses the trainer's default threshold (0.9).
+TRAIN_THRESH = 0.95
+USE_LOWER_CURRICULUM = true
+USE_HIGHER_CURRICULUM = false
+IMPROVE_TRAINED_MODEL = false
+# Model to warm-start every number of preys from (--use-general-model); empty for none
+CURRICULUM_PATH = ""
+
+# Vectorised JAX training parameters: environments stepped in parallel, vectorised steps per jitted call and gradient updates
+# per training step (TRAIN_FREQ and TARGET_FREQ count vectorised steps, WARMUP counts transitions, ITERATIONS counts episodes)
+[JAX]
+N_ENVS = 16
+CHUNK_STEPS = 1000
+GRAD_STEPS = 1
+# Environment steps that set the exploration horizon: every EPS_TYPE (but "epoch") reaches FINAL_EPS after EPS_DECAY * EPS_STEPS
+# environment steps (EPS_DECAY is the fraction of EPS_STEPS over which epsilon decays, for log and exp too). Training still stops
+# after exactly ITERATIONS episodes, with a warning if epsilon has not reached FINAL_EPS by then
+# Expected environment steps per number of preys (~0.6-0.9M): with EPS_DECAY = 0.75, epsilon reaches FINAL_EPS at about 75% of training
+EPS_STEPS = 750000
+
+# Pursuit environment configuration parameters (PursuitJax; one hunter per DQN.N_AGENTS, preys spawned in LIMITS)
+[ENV]
+FIELD_LEN = 15
+EPISODE_STEPS = 1000
+# Hunters needed to catch a prey (1 to 4)
+N_CATCH = 2
+CATCH_REWARD = 5.0
+# "idle", "greedy" or "random"
+PREY_TYPE = "random"
+LIMITS = [1, 4]

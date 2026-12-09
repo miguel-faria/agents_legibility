@@ -35,10 +35,10 @@ PRECOMP_FRAC = 0.3
 SEEDS = [20261208, 20261209, 20261210, 20261211, 20261212]
 WARMUP = 800
 USE_SHELL = false
-DATA_DIR = "/mnt/data-artemis/miguelfaria/deep_rl/data"
+DATA_DIR = "/cfs/home/u001669/research/agent_legibility/data"
 TRACKER_DIR = ""
-LOGS_DIR = "/mnt/scratch-artemis/miguelfaria/logs/pursuit"
-MODELS_DIR = "/mnt/data-artemis/miguelfaria/deep_rl/models"
+LOGS_DIR = "/cfs/home/u001669/research/agent_legibility/logs/lb-foraging"
+MODELS_DIR = "/cfs/home/u001669/research/agent_legibility/models"
 # An empty string uses the trainer's default threshold (0.9).
 TRAIN_THRESH = 0.95
 USE_LOWER_CURRICULUM = true
@@ -66,5 +66,5 @@ EPISODE_STEPS = 800
 N_CATCH = 2
 CATCH_REWARD = 5.0
 # "idle", "greedy" or "random"
-PREY_TYPE = "idle"
+PREY_TYPE = "random"
 LIMITS = [1, 4]
