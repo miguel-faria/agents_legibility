@@ -1,6 +1,7 @@
 #! /usr/bin/env python
 import shlex
 import subprocess
+import sys
 import time
 import argparse
 
@@ -35,6 +36,8 @@ USE_CNN = True
 USE_DUELING = True
 USE_DDQN = True
 USE_VDN = True
+# v2: one model per food location (v2 and JAX v2 trainers); v3: location-agnostic all_foods models (v3 trainers)
+VERSION = 'v2'
 
 parser = argparse.ArgumentParser()
 
@@ -58,6 +61,8 @@ parser.add_argument('--paralell', action='store_true', help='Flag that denotes t
 parser.add_argument('--start-run', dest='start_run', type=int, default=0, help='Starting test run number')
 parser.add_argument('--obs-layout', dest='obs_layout', type=str, default='legacy', choices=['legacy', 'fixed'],
                     help='Observation layout the models were trained with (fixed reads the "_fixed-obs" model directories)')
+parser.add_argument('--version', dest='version', type=str, default=VERSION, choices=['v2', 'v3'],
+                    help='Models to evaluate: v2 one model per food location, v3 the location-agnostic all_foods models')
 
 input_args = parser.parse_args()
 field_len = input_args.field_len
@@ -81,9 +86,10 @@ args += ((' --render' if render else '') + (' --paralell' if paralell else '') +
          (' --cnn' if USE_CNN else '') + (' --dueling' if USE_DUELING else '') + (' --ddqn' if USE_DDQN else '') + (' --vdn' if USE_VDN else '') +
          (' --models-dir %s' % models_dir if models_dir != '' else '') + (' --data-dir %s' % data_dir if data_dir != '' else '') +
          (' --logs-dir %s' % logs_dir if logs_dir != '' else '') +
-         (' --obs-layout %s' % input_args.obs_layout if input_args.obs_layout != 'legacy' else ''))
+         (' --obs-layout %s' % input_args.obs_layout if input_args.obs_layout != 'legacy' else '') +
+         (' --version %s' % input_args.version if input_args.version != 'v2' else ''))
 
-command = "python " + str(tests_dir / 'test_lb_legible_collaboration.py') + args
+command = shlex.quote(sys.executable) + " " + shlex.quote(str(tests_dir / 'test_lb_legible_collaboration.py')) + args
 if not USE_SHELL:
 	command = shlex.split(command)
 

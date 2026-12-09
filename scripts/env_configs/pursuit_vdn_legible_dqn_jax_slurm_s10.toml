@@ -1,0 +1,80 @@
+# Pursuit legible DQN training config file for the vectorised JAX trainer (src/trainers/train_pursuit_legible_dqn_jax.py), on the cluster
+# Needs the optimal models of the same field, hunters, prey type and number of preys (pursuit_vdn_single_dqn_jax_slurm.toml)
+
+# DQN model configuration parameters
+[DQN]
+N_AGENTS = 2
+N_LEG_AGENTS = 1
+ARCHITECTURE = "v3"
+BUFFER_SIZE = 10000
+GAMMA = 0.9
+BETA = 0.9
+TEMP = 0.1
+# "simple", "reward", "q_vals" or "info"
+LEG_REWARD = "info"
+USE_DUELING = true
+USE_DDQN = true
+# false: vector observations and an MLP
+USE_CNN = true
+USE_VDN = true
+# Use the VDN optimal models (pursuit_single_vdn_dqn_jax) for the legibility reward
+OPT_VDN = true
+BUFFER_METHOD = "uniform"
+BUFFER_SMART_ADD = false
+
+# Training configuration parameters
+[TRAIN]
+ITERATIONS = 15000
+BATCH_SIZE = 64
+TRAIN_FREQ = 1
+TARGET_FREQ = 10
+ONLINE_LR = 0.0001
+TARGET_LR = 0.1
+# With a curriculum model (or USE_HIGHER_CURRICULUM) the legible trainer starts from START_EPS, otherwise from 1.0
+START_EPS = 0.75
+FINAL_EPS = 0.05
+EPS_DECAY = 0.75
+EPS_TYPE = "linear"
+USE_GPU = true
+USE_TRACKER = true
+RESTART = false
+DEBUG = false
+RESTART_INFO = ["20230724-171745", "2-preys", "2"]
+PRECOMP_FRAC = 0.3
+# An empty list uses the trainer's default seed.
+SEEDS = []
+WARMUP = 800
+USE_SHELL = false
+DATA_DIR = "/mnt/data-artemis/miguelfaria/deep_rl/data"
+TRACKER_DIR = ""
+LOGS_DIR = "/mnt/scratch-artemis/miguelfaria/logs/pursuit"
+MODELS_DIR = "/mnt/data-artemis/miguelfaria/deep_rl/models"
+# An empty string uses the trainer's default threshold (0.9).
+TRAIN_THRESH = 0.95
+USE_LOWER_CURRICULUM = true
+USE_HIGHER_CURRICULUM = false
+IMPROVE_TRAINED_MODEL = false
+# Model to warm-start every number of preys from (--use-general-model); empty for none
+CURRICULUM_PATH = ""
+
+# Vectorised JAX training parameters: environments stepped in parallel, vectorised steps per jitted call and gradient updates
+# per training step (TRAIN_FREQ and TARGET_FREQ count vectorised steps, WARMUP counts transitions, ITERATIONS counts episodes)
+[JAX]
+N_ENVS = 16
+CHUNK_STEPS = 1000
+GRAD_STEPS = 1
+# Environment steps that set the exploration horizon: every EPS_TYPE (but "epoch") reaches FINAL_EPS after EPS_DECAY * EPS_STEPS
+# environment steps (EPS_DECAY is the fraction of EPS_STEPS over which epsilon decays, for log and exp too). Training still stops
+# after exactly ITERATIONS episodes, with a warning if epsilon has not reached FINAL_EPS by then
+EPS_STEPS = 360000
+
+# Pursuit environment configuration parameters (PursuitJax; one hunter per DQN.N_AGENTS, preys spawned in LIMITS)
+[ENV]
+FIELD_LEN = 10
+EPISODE_STEPS = 600
+# Hunters needed to catch a prey (1 to 4)
+N_CATCH = 2
+CATCH_REWARD = 5.0
+# "idle", "greedy" or "random"
+PREY_TYPE = "random"
+LIMITS = [1, 4]

@@ -415,18 +415,19 @@ Adapt the `#SBATCH` header (partition, QoS, GPU type, time, mail address), the e
 paths (`--models-dir`, `--data-dir`, `--logs-dir` in the Pursuit wrappers, `MODELS_DIR`, `DATA_DIR`, `LOGS_DIR` in the
 LB-Foraging TOML files), then submit with `sbatch scripts/<wrapper>.sh [<toml>]`.
 
-On supported hosts, `bash scripts/slurm_train_launcher.sh {lb_foraging|lb_foraging_jax|pursuit|pursuit_jax} {optimal|legible} [<toml>]` selects the
+On supported hosts, `bash scripts/slurm_train_launcher.sh {lb_foraging|pursuit} {optimal|legible} [jax] [<toml>]` selects the
 wrapper, applies the host-specific GPU, time, QoS and partition settings and passes any further arguments to the
-wrapper:
+wrapper. With `jax` as the third argument it submits the vectorised JAX wrappers (`*_jax_slurm_conda.sh`), otherwise the
+NumPy ones; `jax` is only recognised in that position:
 
 ```bash
 bash scripts/slurm_train_launcher.sh lb_foraging optimal scripts/env_configs/lb_vdn_single_dqn_slurm_s8.toml
 bash scripts/slurm_train_launcher.sh lb_foraging legible
-bash scripts/slurm_train_launcher.sh lb_foraging_jax optimal scripts/env_configs/lb_vdn_single_dqn_jax_slurm_s8.toml
-bash scripts/slurm_train_launcher.sh lb_foraging_jax legible
+bash scripts/slurm_train_launcher.sh lb_foraging optimal jax scripts/env_configs/lb_vdn_single_dqn_jax_slurm_s8.toml
+bash scripts/slurm_train_launcher.sh lb_foraging legible jax
 bash scripts/slurm_train_launcher.sh pursuit optimal
-bash scripts/slurm_train_launcher.sh pursuit_jax optimal
-bash scripts/slurm_train_launcher.sh pursuit_jax legible
+bash scripts/slurm_train_launcher.sh pursuit optimal jax
+bash scripts/slurm_train_launcher.sh pursuit legible jax
 ```
 
 ## Evaluation
@@ -435,6 +436,23 @@ After training, `scripts/run_test_lb_legible_collaboration.py` and `scripts/run_
 (and their `.sh` / Slurm wrappers) evaluate teams that mix optimal and legible agents with theory-of-mind teammates;
 `scripts/run_test_lb_dqn.py`, `scripts/run_test_pursuit_dqn.py` and `scripts/run_test_lb_single_dqn_*.py` evaluate
 individual models. Use `--help` for the available test modes and options.
+
+Results go to `data/performances/<scenario>/test_mode-<m>_...csv`, one row per test run. For each objective, `pred_steps` is
+the number of steps until the followers predict it without another mistake, and `pred_errors` is the number of steps in which a
+follower predicted the wrong objective; `average_pred_steps` and `average_pred_errors` are their means over the run's
+objectives. The other columns are `num_steps`, `num_caught_foods` (preys for Pursuit), `food_steps` (steps per objective) and
+`num_deadlocks`. The log file has, for each run, a record with its starting state and the joint action sent at every step. With `--paralell`, the runs execute in a pool of
+spawned processes, on CPU, each loading its own models and appending to the same log file. Models from the JAX trainers:
+
+- LB-Foraging: the per-location models of the v2 and JAX v2 trainers share paths and formats, so they need no option.
+  `--version v3` evaluates the location-agnostic `all_foods` models of the v3 trainers (`VERSION` in the launcher). The
+  ToM follower then acts on, and infers the target from, observations built for each candidate food: its own
+  observation would reveal the leader's target to a location-agnostic model. Results get a `_v3` suffix.
+- Pursuit: `--jax` (`USE_JAX` in the launcher) evaluates the models in `models/pursuit_{single,legible}[_vdn]_dqn_jax/` in
+  the `PursuitJax` environment, with the ToM samples taken from `goal_obs`. Results get a `_jax` suffix. It needs CNN
+  models (`--cnn`), since vector observations change size with the number of preys, and has no renderer (the env state
+  is logged as text). Unlike the NumPy env, `PursuitJax` can catch preys other than the target; a new target is drawn only
+  when the current one is caught.
 
 ## PPO (alternative to DQN)
 
