@@ -1,6 +1,7 @@
 #! /usr/bin/env python
 import shlex
 import subprocess
+import sys
 import time
 import argparse
 
@@ -35,6 +36,8 @@ USE_CNN = True
 USE_DUELING = True
 USE_DDQN = True
 USE_VDN = True
+# Evaluate the models of the JAX trainers (models/pursuit_*_dqn_jax/) in the PursuitJax environment (needs USE_CNN)
+USE_JAX = False
 
 parser = argparse.ArgumentParser()
 
@@ -60,6 +63,7 @@ parser.add_argument('--steps', type=int, default=STEPS_EPISODE, help='Maximum nu
 parser.add_argument('--render', action='store_true', help='Flag that denotes the usage of a render')
 parser.add_argument('--paralell', action='store_true', help='Flag that denotes the usage of a render')
 parser.add_argument('--start-run', dest='start_run', type=int, default=0, help='Starting test run number')
+parser.add_argument('--jax', dest='use_jax', action='store_true', help='Evaluate the JAX-trained models in the PursuitJax environment')
 
 input_args = parser.parse_args()
 field_len = input_args.field_len
@@ -89,9 +93,9 @@ args = (' --mode %d --runs %d --field-size %d --start-run %d'
 args += ((' --render' if render else '') + (' --paralell' if paralell else '') + (' --use_gpu' if USE_GPU else '') + (" --fraction %f" % PRECOMP_FRAC) +
          (' --cnn' if USE_CNN else '') + (' --dueling' if USE_DUELING else '') + (' --ddqn' if USE_DDQN else '') + (' --vdn' if USE_VDN else '') +
          (' --models-dir %s' % models_dir if models_dir != '' else '') + (' --data-dir %s' % data_dir if data_dir != '' else '') +
-         (' --logs-dir %s' % logs_dir if logs_dir != '' else ''))
+         (' --logs-dir %s' % logs_dir if logs_dir != '' else '') + (' --jax' if input_args.use_jax or USE_JAX else ''))
 
-command = "python " + str(tests_dir / 'test_pursuit_legible_collaboration.py') + args
+command = shlex.quote(sys.executable) + " " + shlex.quote(str(tests_dir / 'test_pursuit_legible_collaboration.py')) + args
 if not USE_SHELL:
 	command = shlex.split(command)
 

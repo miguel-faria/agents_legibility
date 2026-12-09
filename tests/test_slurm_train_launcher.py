@@ -35,12 +35,12 @@ class SlurmTrainLauncherTests(unittest.TestCase):
 		scripts = {
 			('lb_foraging', 'optimal'): 'run_train_lb_single_vdn_dqn_slurm_conda.sh',
 			('lb_foraging', 'legible'): 'run_train_lb_legible_vdn_dqn_slurm_conda.sh',
-			('lb_foraging_jax', 'optimal'): 'run_train_lb_single_vdn_dqn_jax_slurm_conda.sh',
-			('lb_foraging_jax', 'legible'): 'run_train_lb_legible_vdn_dqn_jax_slurm_conda.sh',
+			('lb_foraging', 'optimal', 'jax'): 'run_train_lb_single_vdn_dqn_jax_slurm_conda.sh',
+			('lb_foraging', 'legible', 'jax'): 'run_train_lb_legible_vdn_dqn_jax_slurm_conda.sh',
 			('pursuit', 'optimal'): 'run_train_pursuit_single_vdn_slurm_conda.sh',
 			('pursuit', 'legible'): 'run_train_pursuit_legible_vdn_slurm_conda.sh',
-			('pursuit_jax', 'optimal'): 'run_train_pursuit_single_vdn_dqn_jax_slurm_conda.sh',
-			('pursuit_jax', 'legible'): 'run_train_pursuit_legible_vdn_dqn_jax_slurm_conda.sh',
+			('pursuit', 'optimal', 'jax'): 'run_train_pursuit_single_vdn_dqn_jax_slurm_conda.sh',
+			('pursuit', 'legible', 'jax'): 'run_train_pursuit_legible_vdn_dqn_jax_slurm_conda.sh',
 		}
 		hosts = {
 			'artemis': ['--gres=gpu:1', '--time=5-00:00:00', '--qos=gpu-long', '--partition=a6000'],
@@ -62,14 +62,23 @@ class SlurmTrainLauncherTests(unittest.TestCase):
 		self.assertEqual(result.returncode, 0, result.stderr)
 		self.assertEqual(result.stdout.splitlines()[-2:], [str(ROOT / 'scripts' / 'run_train_lb_single_vdn_dqn_slurm_conda.sh'), config])
 		config = 'scripts/env_configs/lb_vdn_single_dqn_jax_slurm_s8.toml'
-		result = self.run_launcher('a01', 'lb_foraging_jax', 'optimal', config)
+		result = self.run_launcher('a01', 'lb_foraging', 'optimal', 'jax', config)
 		self.assertEqual(result.returncode, 0, result.stderr)
 		self.assertEqual(result.stdout.splitlines()[-2:], [str(ROOT / 'scripts' / 'run_train_lb_single_vdn_dqn_jax_slurm_conda.sh'), config])
+		config = 'scripts/env_configs/pursuit_vdn_legible_dqn_jax_slurm.toml'
+		result = self.run_launcher('artemis', 'pursuit', 'legible', 'jax', config)
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(result.stdout.splitlines()[-2:], [str(ROOT / 'scripts' / 'run_train_pursuit_legible_vdn_dqn_jax_slurm_conda.sh'), config])
+		# jax is only recognised as the third argument: later ones are passed to the wrapper unchanged
+		result = self.run_launcher('artemis', 'pursuit', 'optimal', config, 'jax')
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertEqual(result.stdout.splitlines()[-3:], [str(ROOT / 'scripts' / 'run_train_pursuit_single_vdn_slurm_conda.sh'), config, 'jax'])
 
 	def test_invalid_arguments_and_hosts_do_not_submit(self):
 		for host, args in (
 			('artemis', ()), ('artemis', ('lb_foraging',)),
 			('artemis', ('unknown', 'optimal')), ('artemis', ('pursuit', 'unknown')), ('artemis', ('pursuit_numpy', 'optimal')),
+			('artemis', ('pursuit_jax', 'optimal')), ('artemis', ('lb_foraging_jax', 'legible')), ('artemis', ('jax', 'pursuit', 'optimal')),
 			('unknown', ('pursuit', 'legible')), ('a08', ('lb_foraging', 'optimal')),
 		):
 			with self.subTest(host=host, args=args):
