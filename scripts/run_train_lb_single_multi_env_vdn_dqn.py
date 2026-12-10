@@ -84,7 +84,7 @@ for i in range(limits[0], limits[1] + 1):
 			 (" --cnn" if USE_CNN else "") + (" --tensorboard" if USE_TENSORBOARD else "") +
 			 (" --restart --restart-info %s %s %s" % (RESTART_INFO[0], RESTART_INFO[1], str(RESTART_INFO[2])) if RESTART else "") +
 			 (" --debug" if DEBUG else "") + (" --vdn" if USE_VDN else "") + (" --fraction %f" % PRECOMP_FRAC) +
-			 (" --train-tags %s" % (' '.join(tags))) if tags is not None else "")
+			 (" --train-tags %s" % (' '.join(tags)) if tags is not None else ""))
 	commamd = "python " + str(src_dir / 'train_lb_single_multi_env_dqn.py') + args
 	if not USE_SHELL:
 		commamd = shlex.split(commamd)

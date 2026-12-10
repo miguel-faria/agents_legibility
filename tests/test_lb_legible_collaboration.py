@@ -5,27 +5,20 @@ import argparse
 import yaml
 import jax
 import logging
-import os
-import multiprocessing as mp
-import csv
 
 from pathlib import Path
-from datetime import datetime
 from typing import List, Tuple, Dict, Callable, Optional, Union
-from gymnasium.spaces import MultiBinary
 from agents.agent import Agent
 from agents.tom_agent import TomAgent
+from utilities.tests.legible_collaboration import (LEADER_ID, TOM_ID, RNG_SEED, CONF, MODEL_SUFFIX, add_agent_arguments, add_test_arguments, cnn_input_shape,
+                                                   field_size_and_sight, is_deadlock, load_architecture, log_run_summary, make_team, make_test_logger,
+                                                   resolve_dirs, run_tests, setup_jax, timestamp)
 from dl_envs.lb_foraging.lb_foraging_coop import FoodCOOPLBForaging
 from dl_envs.lb_foraging.lb_foraging import Action, Direction
 from dl_algos.dqn import DQNetwork
 from flax.linen import relu
 from logging import Logger
 
-LEADER_ID = 0
-TOM_ID = 1
-RNG_SEED = 20240729
-CONF = 1.0
-MODEL_SUFFIX = '_single_model'
 # Location-agnostic (v3) models: one model per number of foods spawned, the target food is read from the observation
 ALL_FOODS_MODEL = 'all_foods'
 
@@ -83,58 +76,6 @@ def find_model_file(model_names: List[str], loc: Tuple) -> str:
 # CSV column -> key in the results of a test run
 RESULT_COLUMNS = {'num_steps': 'n_steps', 'pred_steps': 'pred_steps', 'average_pred_steps': 'avg_pred_steps', 'num_caught_foods': 'caught_foods',
                   'food_steps': 'steps_food', 'num_deadlocks': 'deadlocks', 'pred_errors': 'pred_errors', 'average_pred_errors': 'avg_pred_errors'}
-
-
-def results_row(test_nr: int, results: Dict) -> Dict:
-	return {'test_nr': test_nr, **{column: results[key] for column, key in RESULT_COLUMNS.items()}}
-
-
-def write_results_file(data_dir: Path, filename: str, results: Dict, logger: logging.Logger) -> None:
-	try:
-		with open(data_dir / (filename + '.csv'), 'w') as results_file:
-			writer = csv.DictWriter(results_file, fieldnames=['test_nr', *RESULT_COLUMNS], delimiter=',', lineterminator='\n')
-			writer.writeheader()
-			for key in results.keys():
-				writer.writerow(results_row(key, results[key]))
-
-	except IOError as e:
-		logger.error("I/O error: " + str(e))
-
-
-def append_results_file(data_dir: Path, filename: str, results: Dict, logger: logging.Logger, test_nr: int) -> None:
-	try:
-		with open(data_dir / (filename + '.csv'), 'a') as results_file:
-			writer = csv.DictWriter(results_file, fieldnames=['test_nr', *RESULT_COLUMNS], delimiter=',', lineterminator='\n')
-			writer.writerow(results_row(test_nr, results))
-
-	except IOError as e:
-		logger.error("I/O error: " + str(e))
-
-
-def log_run_summary(logger: logging.Logger, run_n: int, start_state: str, joint_actions: List[Tuple[str, ...]]) -> None:
-	"""One log record per run with its starting state and the joint actions sent to the environment at each step."""
-	actions_str = '\n'.join(['step %d: %s' % (step + 1, ', '.join(actions)) for step, actions in enumerate(joint_actions)])
-	logger.info('Run number %d starting state:\n%s\nRun number %d joint actions:\n%s' % (run_n + 1, start_state, run_n + 1, actions_str))
-
-
-def is_deadlock(history: List, new_state: str, last_actions: Tuple) -> bool:
-	
-	if len(history) < 3:
-		return False
-	
-	deadlock = True
-	# if all([act == Action.NONE for act in last_actions]) or all([act == Action.LOAD for act in last_actions]):
-	# 	return False
-	#
-	# else:
-	state_repitition = 0
-	for state in history:
-		if new_state == state:
-			state_repitition += 1
-	if state_repitition < 3:
-		deadlock = False
-	
-	return deadlock
 
 
 def coordinate_agents(env: FoodCOOPLBForaging, predict_task: str, actions: Tuple[int, int]) -> Tuple[int, int]:
@@ -216,19 +157,8 @@ def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger:
 
 	# Initialize the agents for the interaction (v3: the ToM agent works on per-target observations)
 	location_agnostic = version == 'v3'
-	tom_class = TargetObsTomAgent if location_agnostic else TomAgent
-	if test_mode == 0:
-		leader_agent = Agent(LEADER_ID, start_optim_models, rng_seed)
-		tom_agent = tom_class(TOM_ID, start_optim_models, start_optim_models, rng_seed, 1)
-	elif test_mode == 1:
-		leader_agent = Agent(LEADER_ID, start_optim_models, rng_seed)
-		tom_agent = tom_class(TOM_ID, start_leg_models, start_optim_models, rng_seed, 1)
-	elif test_mode == 2:
-		leader_agent = Agent(LEADER_ID, start_leg_models, rng_seed)
-		tom_agent = tom_class(TOM_ID, start_optim_models, start_leg_models, rng_seed, 1)
-	else:
-		leader_agent = Agent(LEADER_ID, start_leg_models, rng_seed)
-		tom_agent = tom_class(TOM_ID, start_leg_models, start_leg_models, rng_seed, 1)
+	leader_agent, (tom_agent, ) = make_team(test_mode, start_optim_models, start_leg_models, 1, rng_seed,
+	                                        TargetObsTomAgent if location_agnostic else TomAgent)
 	loc_by_task = {str(loc): loc for loc in food_locs}
 
 	env = FoodCOOPLBForaging(n_agents, player_level, field_dims, max_foods, player_sight, max_steps, True, foods_lvl, rng_seed, food_locs, use_render=use_render,
@@ -253,11 +183,7 @@ def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger:
 	env.set_objective(start_obj)
 	env.spawn_players()
 	env.spawn_food(max_foods_spawn, foods_lvl)
-	if isinstance(env.observation_space, MultiBinary):
-		obs_space = MultiBinary([*env.observation_space.shape[1:]])
-	else:
-		obs_space = env.observation_space[0]
-	cnn_shape = (0,) if not use_cnn else (*obs_space.shape[1:], obs_space.shape[0])
+	cnn_shape = cnn_input_shape(env, use_cnn)
 	obs, *_ = env.reset()
 	
 	recent_states = [''.join([''.join(str(x) for x in p.position) for p in env.players]) + ''.join([''.join(str(x) for x in f.position) for f in env.foods])]
@@ -411,46 +337,6 @@ def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger:
 	return it_results
 
 
-def parallel_worker_init() -> None:
-	"""Parallel test workers run on CPU: a GPU memory pool per worker would not fit on the device."""
-	os.environ['JAX_PLATFORMS'] = 'cpu'
-
-
-def worker_logger(logger_name: str, log_file: str) -> logging.Logger:
-	"""The test logger inside a spawned worker, appending to the log file of the main process."""
-	logger = logging.getLogger(logger_name)
-	if not logger.handlers:
-		logger.setLevel(logging.INFO)
-		file_handler = logging.FileHandler(log_file)
-		file_handler.setFormatter(logging.Formatter('%(name)s %(asctime)s %(levelname)s:\t%(message)s'))
-		file_handler.setLevel(logging.INFO)
-		logger.addHandler(file_handler)
-	return logger
-
-
-def parallel_test_run(run_fn: Callable, load_kwds: Dict, run_kwds: Dict, act_name: str, logger_name: str, log_file: str) -> Dict:
-	"""
-	One test run in a spawned worker. Models, loggers and the activation function cannot be pickled, so the worker rebuilds the
-	logger, resolves the activation by name in jax.nn and loads its own models; load_kwds and run_kwds hold the other arguments.
-	"""
-	logger = worker_logger(logger_name, log_file)
-	act_function = getattr(jax.nn, act_name)
-	optim_models, leg_models = load_models(logger, act_function=act_function, **load_kwds)
-	if not optim_models or not leg_models:
-		raise RuntimeError('Could not load the optimal and legible models in run %d' % run_kwds['run_n'])
-	return run_fn(optim_models, leg_models, logger, act_function=act_function, **run_kwds)
-
-
-def run_parallel(run_fn: Callable, load_kwds: Dict, runs_kwds: Dict[int, Dict], act_function: Callable, logger: logging.Logger) -> Dict[int, Dict]:
-	"""Run the tests in runs_kwds (test number -> run_fn arguments) in a pool of spawned workers; JAX is not safe to fork."""
-	log_file = next(handler.baseFilename for handler in logger.handlers if isinstance(handler, logging.FileHandler))
-	n_procs = max(1, min(len(runs_kwds), int(0.75 * mp.cpu_count())))
-	with mp.get_context('spawn').Pool(n_procs, initializer=parallel_worker_init) as pool:
-		pool_results = {run: pool.apply_async(parallel_test_run, args=(run_fn, load_kwds, run_kwds, act_function.__name__, logger.name, log_file))
-		                for run, run_kwds in runs_kwds.items()}
-		return {run: pool_result.get() for run, pool_result in pool_results.items()}
-
-
 def eval_legibility(n_runs: int, test_mode: int, logger: logging.Logger, opt_models_dir: Path, leg_models_dir: Path, field_dims: Tuple[int, int], n_agents: int,
                     player_level: int, player_sight: int, max_foods: int, max_foods_spawn: int, food_locs: List[Tuple], foods_lvl: int, max_steps: int, gamma: float,
                     num_layers: int, act_function: Callable, layer_sizes: List[int], use_cnn: bool, use_dueling: bool, use_ddqn: bool, data_dir: Path,
@@ -461,11 +347,7 @@ def eval_legibility(n_runs: int, test_mode: int, logger: logging.Logger, opt_mod
 	layout_suffix = ('' if obs_layout == 'legacy' else '_fixed-obs') + ('_v3' if version == 'v3' else '')
 	env = FoodCOOPLBForaging(n_agents, player_level, field_dims, max_foods, player_sight, max_steps, True, foods_lvl, RNG_SEED, food_locs, use_render=use_render,
 	                         use_encoding=True, agent_center=True, grid_observation=use_cnn, obs_layout=obs_layout)
-	if isinstance(env.observation_space, MultiBinary):
-		obs_space = MultiBinary([*env.observation_space.shape[1:]])
-	else:
-		obs_space = env.observation_space[0]
-	cnn_shape = (0,) if not use_cnn else (*obs_space.shape[1:], obs_space.shape[0])
+	cnn_shape = cnn_input_shape(env, use_cnn)
 	
 	load_kwds = dict(opt_models_dir=opt_models_dir, leg_models_dir=leg_models_dir, n_foods_spawn=max_foods_spawn, food_locs=food_locs, foods_lvl=foods_lvl,
 	                 num_layers=num_layers, layer_sizes=layer_sizes, gamma=gamma, use_cnn=use_cnn, use_dueling=use_dueling, use_ddqn=use_ddqn, cnn_shape=cnn_shape,
@@ -484,29 +366,8 @@ def eval_legibility(n_runs: int, test_mode: int, logger: logging.Logger, opt_mod
 	
 	results_dir = data_dir / 'performances' / 'lb_foraging'
 	results_name = 'test_mode-%d_field_%d-%d_foods-%d_agents-%d%s' % (test_mode, field_dims[0], field_dims[1], max_foods_spawn, n_agents, layout_suffix)
-	if run_paralell:
-		results = run_parallel(run_test_iteration, load_kwds, {run: run_kwds(run) for run in range(start_run, n_runs)}, act_function, logger)
-		if start_run < 1:
-			write_results_file(results_dir, results_name, results, logger)
-
-		else:
-			for run in sorted(results):
-				append_results_file(results_dir, results_name, results[run], logger, run)
-
-		for run in sorted(results):
-			logger.info('Run %d results: ' % run + str(results[run]))
-
-	else:
-		for run in range(start_run, n_runs):
-			results = run_test_iteration(optim_models, leg_models, logger, act_function=act_function, **run_kwds(run))
-
-			if run < 1:
-				write_results_file(results_dir, results_name, {run: results}, logger)
-
-			else:
-				append_results_file(results_dir, results_name, results, logger, run)
-
-			logger.info('Run %d results: ' % run + str(results))
+	run_tests(load_models, run_test_iteration, load_kwds, run_kwds, optim_models, leg_models, start_run, n_runs, act_function, logger, results_dir, results_name,
+	          RESULT_COLUMNS, run_paralell)
 
 
 def main():
@@ -514,24 +375,7 @@ def main():
 	parser = argparse.ArgumentParser(description='Testing level based foraging with different legible agent configurations.')
 	
 	# Test configuration
-	parser.add_argument('--mode', dest='mode', type=int, required=True, choices=[0, 1, 2, 3],
-	                    help='Team composition mode:'
-	                         '\n\t0 - Optimal agent controls interaction with an optimal follower '
-	                         '\n\t1 - Legible agent controls interaction with a legible follower '
-	                         '\n\t2 - Legible agent controls interaction with an optimal follower'
-	                         '\n\t3 - Optimal agent controls interaction with a legible follower')
-	parser.add_argument('--runs', dest='nruns', type=int, required=True, help='Number of trial runs to obtain eval')
-	parser.add_argument('--render', dest='render', action='store_true', help='Activate the render to see the interaction')
-	parser.add_argument('--paralell', dest='paralell', action='store_true',
-	                    help='Use paralell computing to speed the evaluation process. (Can\'t be used with render or gpu active)')
-	parser.add_argument('--use_gpu', dest='gpu', action='store_true', help='Use gpu for matrix computations')
-	parser.add_argument('--models-dir', dest='models_dir', type=str, default='',
-	                    help='Directory to store trained models and load optimal models, if left blank stored in default location')
-	parser.add_argument('--data-dir', dest='data_dir', type=str, default='',
-	                    help='Directory to retrieve data regarding configs and model performances, if left blank using default location')
-	parser.add_argument('--logs-dir', dest='logs_dir', type=str, default='', help='Directory to store logs, if left blank stored in default location')
-	parser.add_argument('--fraction', dest='fraction', type=str, default='0.5', help='Fraction of JAX memory pre-compilation')
-	parser.add_argument('--start-run', dest='start_run', type=int, default=0, help='Starting test run number')
+	add_test_arguments(parser)
 	
 	# Environment configuration
 	parser.add_argument('--n-agents', dest='n_agents', type=int, required=True, help='Number of agents in the foraging environment')
@@ -543,13 +387,7 @@ def main():
 	parser.add_argument('--n-foods-spawn', dest='n_foods_spawn', type=int, required=True, help='Number of foods to be spawned for training.')
 	
 	# Agent configuration
-	parser.add_argument('--n-leg-agents', dest='n_leg_agents', type=int, default=1, help='Number of legible agents in the environment')
-	parser.add_argument('--architecture', dest='architecture', type=str, required=True, help='DQN architecture to use from the architectures yaml')
-	parser.add_argument('--gamma', dest='gamma', type=float, required=False, default=0.99, help='Discount factor for agent\'s future rewards')
-	parser.add_argument('--cnn', dest='use_cnn', action='store_true', help='Flag that signals the use of a CNN as entry for the DQN architecture')
-	parser.add_argument('--dueling', dest='dueling_dqn', action='store_true', help='Flag that signals the use of a Dueling DQN architecture')
-	parser.add_argument('--ddqn', dest='use_ddqn', action='store_true', help='Flag that signals the use of a Double DQN')
-	parser.add_argument('--vdn', dest='use_vdn', action='store_true', help='Flag that signals the use of a VDN DQN architecture')
+	add_agent_arguments(parser)
 	parser.add_argument('--obs-layout', dest='obs_layout', type=str, default='legacy', choices=['legacy', 'fixed'],
 						help='Observation layout the models were trained with; fixed reads models from the "_fixed-obs" directories')
 	parser.add_argument('--version', dest='version', type=str, default='v2', choices=['v2', 'v3'],
@@ -587,30 +425,14 @@ def main():
 	version = args.version
 	layout_suffix = '' if obs_layout == 'legacy' else '_fixed-obs'
 	
-	os.environ["XLA_PYTHON_CLIENT_MEM_FRACTION"] = args.fraction
-	if not use_gpu:
-		jax.config.update('jax_platform_name', 'cpu')
-	
-	# print(gamma, initial_eps, final_eps, eps_decay, eps_type, warmup, learn_rate, target_learn_rate)
-	field_dims = len(field_lengths)
-	if 2 >= field_dims > 0:
-		if field_dims == 1:
-			field_size = (field_lengths[0], field_lengths[0])
-			sight = field_lengths[0]
-		else:
-			field_size = (field_lengths[0], field_lengths[1])
-			sight = max(field_lengths[0], field_lengths[1])
-	else:
-		logging.error('[ARGS ERROR] Field size must either be composed of only 1 or 2 arguments; %d were given. Exiting program' % field_dims)
+	setup_jax(args.fraction, use_gpu)
+	field = field_size_and_sight(field_lengths)
+	if field is None:
 		return
-	
-	now = datetime.now()
-	home_dir = Path(__file__).parent.absolute().parent.absolute()
-	log_dir = Path(args.logs_dir) if args.logs_dir != '' else home_dir / 'logs'
-	data_dir = Path(args.data_dir) if args.data_dir != '' else home_dir / 'data'
-	models_dir = Path(args.models_dir) if args.models_dir != '' else home_dir / 'models'
+	field_size, sight = field
+	log_dir, data_dir, models_dir = resolve_dirs(args)
 	log_filename = (('test_lb_coop_legibile_%dx%d-field_mode-%d_%d-foods_%d-food-level' % (field_size[0], field_size[1], mode, n_foods_spawn, food_level)) +
-	                '_' + now.strftime("%Y%m%d-%H%M%S"))
+	                '_' + timestamp())
 	leg_models_dir = models_dir / ('lb_coop_legible%s_dqn%s' % ('_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
 	opt_models_dir = models_dir / ('lb_coop_single%s_dqn%s' % ('_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
 	
@@ -620,27 +442,8 @@ def main():
 		assert dict_idx in list(config_params['food_locs'].keys())
 		food_locs = [tuple(x) for x in config_params['food_locs'][dict_idx]]
 	
-	with open(data_dir / 'configs' / 'q_network_architectures.yaml') as architecture_file:
-		arch_data = yaml.safe_load(architecture_file)
-		if architecture in arch_data.keys():
-			n_layers = arch_data[architecture]['n_layers']
-			layer_sizes = arch_data[architecture]['layer_sizes']
-			n_conv_layers = arch_data[architecture]['n_cnn_layers']
-			cnn_size = arch_data[architecture]['cnn_size']
-			cnn_kernel = [tuple(elem) for elem in arch_data[architecture]['cnn_kernel']]
-			pool_window = [tuple(elem) for elem in arch_data[architecture]['pool_window']]
-			cnn_properties = [n_conv_layers, cnn_size, cnn_kernel, pool_window]
-	
-	if len(logging.root.handlers) > 0:
-		for handler in logging.root.handlers:
-			logging.root.removeHandler(handler)
-	
-	logger = logging.getLogger('lb_coop_legible_mode_%d_start_%d_foods' % (mode, n_foods_spawn))
-	logger.setLevel(logging.INFO)
-	file_handler = logging.FileHandler(log_dir / (log_filename + '.log'))
-	file_handler.setFormatter(logging.Formatter('%(name)s %(asctime)s %(levelname)s:\t%(message)s'))
-	file_handler.setLevel(logging.INFO)
-	logger.addHandler(file_handler)
+	n_layers, layer_sizes, cnn_properties = load_architecture(data_dir, architecture)
+	logger = make_test_logger('lb_coop_legible_mode_%d_start_%d_foods' % (mode, n_foods_spawn), log_dir / (log_filename + '.log'))
 	
 	eval_legibility(n_runs, mode, logger, opt_models_dir, leg_models_dir, field_size, n_agents, player_level, sight, n_foods, n_foods_spawn, food_locs, food_level,
 	                steps_episode, gamma, n_layers, relu, layer_sizes, use_cnn, use_dueling_dqn, use_ddqn, data_dir, cnn_properties, use_paralell, use_render, start_run,

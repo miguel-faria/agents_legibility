@@ -1,7 +1,11 @@
 #!/bin/bash
 
+# Usage: bash scripts/run_test_lb_legible_collaboration_slurm.sh [-n tests] [-m mode] [-s start run] [-j tests per job]
+#        [--foods N] [--spawn N] [--field N]
+# On artemis/poseidon it submits one chained sbatch job per chunk of -j tests, elsewhere it runs all the tests locally.
+
 date;hostname;pwd
-options=$(getopt -o n:,m:,s:,j: -l food:,spawn:,field: -- "$@")
+options=$(getopt -o n:,m:,s:,j: -l foods:,spawn:,field: -- "$@") || exit 1
 if [ "$HOSTNAME" = "artemis" ] || [ "$HOSTNAME" = "poseidon" ] ; then
   logs_dir="/mnt/scratch-artemis/miguelfaria/logs/lb-foraging"
   data_dir="/mnt/data-artemis/miguelfaria/deep_rl/data"
@@ -24,9 +28,6 @@ do
     --foods) max_foods=${2}; shift ;;
     --spawn) max_spawn_foods=${2}; shift ;;
     --field) field_len=${2}; shift ;;
-    --hunters) n_hunters=${2}; shift ;;
-    --preys) n_preys=${2}; shift ;;
-    --type) prey_type=${2}; shift ;;
     (--) shift; break ;;
     (-*) echo "$0: error - unrecognized option $1" 1>&2; exit 1 ;;
     (*) break ;;
@@ -51,19 +52,15 @@ if [ -z "$tests_job" ]; then
 fi
 
 if [ -z "$field_len" ]; then
-  field_len=10
+  field_len=8
 fi
 
-if [ -z "$n_hunters" ]; then
-  n_hunters=2
+if [ -z "$max_foods" ]; then
+  max_foods=8
 fi
 
-if [ -z "$n_preys" ]; then
-  n_preys=4
-fi
-
-if [ -z "$prey_type" ]; then
-  prey_type="idle"
+if [ -z "$max_spawn_foods" ]; then
+  max_spawn_foods=6
 fi
 
 n_tests=$(( max_tests - start_run))
@@ -137,7 +134,7 @@ EOF
 #SBATCH --qos=gpu-short
 #SBATCH --output=job-%x-%j.out
 #SBATCH --partition=a6000
-python ${script_path}/run_test_lb_legible_collaboration.py --tests ${end_test} --start-run ${start_test} --mode ${test_mode} --field-len ${field_len} --hunters "$n_hunters" --preys "$n_preys" --prey-type "$prey_type" --logs-dir ${logs_dir} --models-dir ${models_dir} --data-dir ${data_dir}
+python ${script_path}/run_test_lb_legible_collaboration.py --tests ${end_test} --start-run ${start_test} --mode ${test_mode} --field-len ${field_len} --max-foods ${max_foods} --spawn-foods ${max_spawn_foods} --logs-dir ${logs_dir} --models-dir ${models_dir} --data-dir ${data_dir}
 EOF
 
     fi
@@ -145,7 +142,7 @@ EOF
     echo "Job ID: "$job_id""
   done
 else
-  python "$script_path"/run_test_lb_legible_collaboration.py --tests "$max_tests" --mode "$test_mode" --hunters "$n_hunters" --preys "$n_preys" --prey-type "$prey_type"
+  python "$script_path"/run_test_lb_legible_collaboration.py --tests "$max_tests" --start-run "$start_run" --mode "$test_mode" --field-len "$field_len" --max-foods "$max_foods" --spawn-foods "$max_spawn_foods"
 fi
 
 conda deactivate

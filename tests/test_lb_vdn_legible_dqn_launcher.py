@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from scripts import run_train_lb_vdn_legible_dqn as launcher
+from scripts import run_train_lb_vdn_single_dqn as single_launcher  # holds the run loop
 
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / 'scripts' / 'env_configs'
@@ -17,7 +18,7 @@ SLURM_CONFIG = CONFIG_DIR / 'lb_vdn_legible_dqn_slurm.toml'
 class LegibleLauncherTests(unittest.TestCase):
 	def run_launcher(self, path):
 		with patch.object(sys, 'argv', ['launcher', '--config', str(path)]), \
-				patch.object(launcher.subprocess, 'run') as run, \
+				patch.object(single_launcher.subprocess, 'run') as run, \
 				contextlib.redirect_stdout(io.StringIO()):
 			launcher.main()
 		return [call.args[0] for call in run.call_args_list]
@@ -73,12 +74,12 @@ class LegibleLauncherTests(unittest.TestCase):
 				with self.subTest(old=old, new=new):
 					path.write_text(example.replace(old, new), encoding='utf-8')
 					with patch.object(sys, 'argv', ['launcher', '--config', str(path)]), \
-							patch.object(launcher.subprocess, 'run') as run, \
+							patch.object(single_launcher.subprocess, 'run') as run, \
 							contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
 						launcher.main()
 					run.assert_not_called()
 			with patch.object(sys, 'argv', ['launcher', '--config', str(path.parent / 'missing.toml')]), \
-					patch.object(launcher.subprocess, 'run') as run, \
+					patch.object(single_launcher.subprocess, 'run') as run, \
 					contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
 				launcher.main()
 			run.assert_not_called()

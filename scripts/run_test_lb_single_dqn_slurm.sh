@@ -9,10 +9,28 @@
 #SBATCH --gres=shard:10
 #SBATCH --time=144:00:00
 #SBATCH --mem-per-cpu=1000
+#SBATCH --output="job-%x-%j.out"
+
+# Test the optimal LB-Foraging single DQN models.
+# Usage: sbatch scripts/run_test_lb_single_dqn_slurm.sh [run_test_lb_single_dqn.py arguments, e.g. --test-mode single_food --limits 1 8]
+
 date;hostname;pwd
 
-source $HOME/python_envs/deep_rl_env/bin/activate
-python $HOME/Documents/Projects/deep_rl/scripts/run_test_lb_single_dqn.py
+if [ -n "${SLURM_JOB_ID:-}" ] ; then
+  job_command="$(scontrol show job "$SLURM_JOB_ID" | awk -F= '/Command=/{print $2}' | head -n 1)"
+  script_path=$(dirname "${job_command%% *}")   # Command= may also list the script arguments
+else
+  script_path="$( cd -- "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 ; pwd -P )"
+fi
 
-deactivate
+if [ -z "$CONDA_PREFIX_1" ] ; then
+  conda_dir="${CONDA_PREFIX:-$CONDA_HOME}"
+else
+  conda_dir="$CONDA_PREFIX_1"
+fi
+source "$conda_dir"/bin/activate drl_env
+
+python "$script_path"/run_test_lb_single_dqn.py "$@"
+
+conda deactivate
 date

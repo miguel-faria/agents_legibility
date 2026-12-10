@@ -661,6 +661,9 @@ def main():
 	parser.add_argument('--n-foods-spawn', dest='n_foods_spawn', type=int, required=False, default=MAX_FOOD_SPAWN,
 	                    help='Number of foods to be spawned for training.')
 	parser.add_argument('--debug', dest='debug', action='store_true', help='Flag signalling debug mode for model training')
+	parser.add_argument('--legible', dest='legible', action='store_true',
+	                    help='Test the legible models (models/lb_coop_legible[_vdn]_dqn) instead of the optimal ones (models/lb_coop_single[_vdn]_dqn); '
+	                         'logs and result files get a "legible" name so they do not overwrite the optimal ones')
 	
 	args = parser.parse_args()
 	
@@ -691,6 +694,8 @@ def main():
 	test_mode = args.test_mode
 	test_len = args.test_len
 	use_parallel = args.use_parallel
+	model_type = 'legible' if args.legible else 'single'
+	results_prefix = 'test_lb_foraging%s' % ('_legible' if args.legible else '')
 	
 	os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
 	if not use_gpu:
@@ -736,11 +741,11 @@ def main():
 	
 	signal.signal(signal.SIGINT, signal_handler)
 	if test_mode == TestType.FULL:
-		log_filename = ('test_lb_single_dqn_%dx%d-field_%d-agents_%d-foods_%d-food-level_%s-full' % (field_size[0], field_size[1], n_agents, n_foods_spawn,
+		log_filename = ('test_lb_%s_dqn_%dx%d-field_%d-agents_%d-foods_%d-food-level_%s-full' % (model_type, field_size[0], field_size[1], n_agents, n_foods_spawn,
 																								 food_level, model_name) + '_' + now.strftime("%Y%m%d-%H%M%S"))
-		model_path = (models_dir / ('lb_coop_single%s_dqn' % ('_vdn' if use_vdn else '')) / ('%dx%d-field' % (field_size[0], field_size[1])) /
+		model_path = (models_dir / ('lb_coop_%s%s_dqn' % (model_type, '_vdn' if use_vdn else '')) / ('%dx%d-field' % (field_size[0], field_size[1])) /
 					  ('%d-agents' % n_agents))
-		filename = 'test_lb_foraging_full'
+		filename = results_prefix + '_full'
 		logging.basicConfig(filename=(log_dir / (log_filename + '_log.txt')), filemode='w', format='%(name)s %(asctime)s %(levelname)s:\t%(message)s',
 							level=logging.INFO, encoding='utf-8')
 		logger = logging.getLogger('INFO')
@@ -767,11 +772,11 @@ def main():
 										 n_foods_spawn, logger, debug, cnn_properties)
 		write_results_full_file(data_dir / 'performances' / 'lb_foraging', filename, results, logger)
 	elif test_mode == TestType.SINGLE_FOOD:
-		log_filename = ('test_lb_single_dqn_%dx%d-field_%d-agents_%d-foods_%d-food-level_%s' % (field_size[0], field_size[1], n_agents, n_foods_spawn,
+		log_filename = ('test_lb_%s_dqn_%dx%d-field_%d-agents_%d-foods_%d-food-level_%s' % (model_type, field_size[0], field_size[1], n_agents, n_foods_spawn,
 																								 food_level, model_dirname) + '_' + now.strftime("%Y%m%d-%H%M%S"))
-		model_path = (models_dir / ('lb_coop_single%s_dqn' % ('_vdn' if use_vdn else '')) / ('%dx%d-field' % (field_size[0], field_size[1])) /
+		model_path = (models_dir / ('lb_coop_%s%s_dqn' % (model_type, '_vdn' if use_vdn else '')) / ('%dx%d-field' % (field_size[0], field_size[1])) /
 					  ('%d-agents' % n_agents) / ('%d-foods_%d-food-level' % (n_foods_spawn, food_level)) / model_dirname)
-		filename = 'test_lb_foraging_%d_foods' % n_foods_spawn
+		filename = results_prefix + '_%d_foods' % n_foods_spawn
 		logging.basicConfig(filename=(log_dir / (log_filename + '_log.txt')), filemode='w', format='%(name)s %(asctime)s %(levelname)s:\t%(message)s',
 							level=logging.INFO, encoding='utf-8')
 		logger = logging.getLogger('INFO')
@@ -798,7 +803,7 @@ def main():
 										debug, cnn_properties)
 		write_results_file(data_dir / 'performances' / 'lb_foraging', filename + '_' + model_dirname, results, logger)
 	elif test_mode == TestType.CONFIGURATION:
-		log_filename = ('test_lb_single_dqn_%dx%d-field_%d-agents_%d-foods_%d-food-level_%s-config' % (field_size[0], field_size[1], n_agents, n_foods_spawn,
+		log_filename = ('test_lb_%s_dqn_%dx%d-field_%d-agents_%d-foods_%d-food-level_%s-config' % (model_type, field_size[0], field_size[1], n_agents, n_foods_spawn,
 																										food_level, model_name) + '_' + now.strftime("%Y%m%d-%H%M%S"))
 		logging.basicConfig(filename=(log_dir / (log_filename + '_log.txt')), filemode='w', format='%(name)s %(asctime)s %(levelname)s:\t%(message)s',
 							level=logging.INFO, encoding='utf-8')
@@ -807,9 +812,9 @@ def main():
 		handler = logging.StreamHandler(sys.stderr)
 		handler.setFormatter(logging.Formatter('%(name)s %(asctime)s %(levelname)s:\t%(message)s'))
 		err_logger.addHandler(handler)
-		model_path = (models_dir / ('lb_coop_single%s_dqn' % ('_vdn' if use_vdn else '')) / ('%dx%d-field' % (field_size[0], field_size[1])) /
+		model_path = (models_dir / ('lb_coop_%s%s_dqn' % (model_type, '_vdn' if use_vdn else '')) / ('%dx%d-field' % (field_size[0], field_size[1])) /
 					  ('%d-agents' % n_agents))
-		filename = 'test_lb_foraging_%d_foods_config' % n_foods_spawn
+		filename = results_prefix + '_%d_foods_config' % n_foods_spawn
 		food_pos = [(1, 7), (3, 0), (3, 1), (5, 4), (6, 6), (7, 1)]
 		obj_loc = (7, 1)
 		agents_pos = [(2, 6), (3, 7)]

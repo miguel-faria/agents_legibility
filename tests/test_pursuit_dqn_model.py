@@ -1,166 +1,98 @@
 #! /usr/bin/env python
-
+"""
+Test the multi-agent Pursuit models of train_pursuit_dqn.py (one DQN per hunter, models/pursuit_dqn/<field>/<hunters>/<prey type>-prey/<dir>,
+files <n catch>-catch_<hunter id>.model) in the environment they were trained in. Each run is a greedy episode; the log records the steps
+and, with --history, the observations and actions of every run.
+"""
 import argparse
-import os
-import sys
-import jax
 import numpy as np
-import flax.linen as nn
 
-from dl_algos.multi_model_madqn import MultiAgentDQN
 from dl_envs.pursuit.pursuit_env import PursuitEnv, Action
-from pathlib import Path
-from gymnasium.spaces.multi_discrete import MultiDiscrete
-from typing import List
+from utilities.tests.legible_collaboration import field_size_and_sight, make_test_logger, resolve_dirs, setup_jax, timestamp
+from utilities.tests.dqn_play import build_dqn, greedy_action, history_entry, load_dqn, q_values
+
+RNG_SEED = 12072023
+PREY_TYPES = {'idle': 0, 'greedy': 1, 'random': 2}
 
 
-RNG_SEED = 4072023
-TEST_RNG_SEED = 12072023
-ACTION_DIM = 5
-MAX_EPOCH = 500
-
-
-def get_history_entry(obs: np.ndarray, actions: List[int], hunter_ids: List[str]) -> List:
-	entry = []
-	for hunter in hunter_ids:
-		a_idx = hunter_ids.index(hunter)
-		state_str = ' '.join([str(x) for x in obs[a_idx]])
-		action = actions[a_idx]
-		entry += [state_str, str(action)]
-	
-	return entry
+def prey_actions(env: PursuitEnv) -> list:
+	"""The preys' own policies; caught preys stay (the env pairs actions with hunters first, then every prey)."""
+	return [int(env.agents[prey_id].act(env)) if env.agents[prey_id].alive else int(Action.STAY) for prey_id in env.prey_ids]
 
 
 def main():
-	parser = argparse.ArgumentParser(description='Test DQN model for for pursuit environment.')
-	
-	# Multi-agent DQN params
+	parser = argparse.ArgumentParser(description='Test the multi-agent (one DQN per hunter) models of Pursuit trained by train_pursuit_dqn.py.')
+
+	# Models
 	parser.add_argument('--nlayers', dest='n_layers', type=int, required=True, help='Number of layers for the neural net in the DQN')
-	parser.add_argument('--buffer', dest='buffer_size', type=int, required=True, help='Size of the replay buffer in the DQN')
-	parser.add_argument('--gamma', dest='gamma', type=float, required=False, default=0.99, help='Discount factor for agent\'s future rewards')
-	parser.add_argument('--gpu', dest='use_gpu', action='store_true', help='Flag that signals the use of gpu for the training')
+	parser.add_argument('--layer-sizes', dest='layer_sizes', type=int, required=True, nargs='+', help='Size of each layer of the DQN\'s neural net')
+	parser.add_argument('--gamma', dest='gamma', type=float, default=0.99, help='Discount factor for agent\'s future rewards')
 	parser.add_argument('--ddqn', dest='use_ddqn', action='store_true', help='Flag that signals the use of a Double DQN')
 	parser.add_argument('--dueling', dest='dueling_dqn', action='store_true', help='Flag that signals the use of a Dueling DQN architecture')
-	parser.add_argument('--tensorboard', dest='use_tensorboard', action='store_true',
-						help='Flag the signals the use of a tensorboard summary writer. Expects argument --tensorboardDetails to be present')
-	parser.add_argument('--tensorboardDetails', dest='tensorboard_details', nargs='+', required=False, default=None,
-						help='List with the details for the tensorboard summary writer: <log_dirname: str>, <queue_size :int>, <flush_time: int>, <suffix: str>'
-							 ' Use only in combination with --tensorboard option')
-	parser.add_argument('--layer-sizes', dest='layer_sizes', type=int, required=True, nargs='+', help='Size of each layer of the DQN\'s neural net')
-	parser.add_argument('--tensorboard-freq', dest='tensorboard_freq', type=int, required=False, default=1,
-						help='Number of epochs between each log in tensorboard. Use only in combination with --tensorboard option')
-	
-	# Environment parameters
+	parser.add_argument('--model-dir', dest='model_dir', type=str, default='best',
+	                    help='Directory of the models inside <models-dir>/pursuit_dqn/<field>/<hunters>/<prey type>-prey (a training timestamp, or best)')
+
+	# Test parameters
+	parser.add_argument('--runs', dest='n_runs', type=int, default=1, help='Number of test episodes')
+	parser.add_argument('--history', action='store_true', help='Log the observations and actions of every run')
+	parser.add_argument('--render', dest='use_render', action='store_true', help='Render the field')
+	parser.add_argument('--gpu', dest='use_gpu', action='store_true', help='Use the gpu')
+	parser.add_argument('--fraction', dest='fraction', type=str, default='0.5', help='Fraction of JAX memory pre-compilation')
+	parser.add_argument('--models-dir', dest='models_dir', type=str, default='', help='Models directory, <repo>/models if left blank')
+	parser.add_argument('--data-dir', dest='data_dir', type=str, default='', help='Data directory, <repo>/data if left blank')
+	parser.add_argument('--logs-dir', dest='logs_dir', type=str, default='', help='Logs directory, <repo>/logs if left blank')
+
+	# Environment parameters (as given to train_pursuit_dqn.py)
 	parser.add_argument('--hunters', dest='hunters', type=str, nargs='+', required=True, help='IDs of hunters in the environment')
-	parser.add_argument('--field-size', dest='field_lengths', type=int, nargs='+', required=True, help='Length and width of the field')
 	parser.add_argument('--preys', dest='preys', type=str, nargs='+', required=True, help='IDs of preys in the environment')
-	parser.add_argument('--prey-type', dest='prey_type', type=str, required=True, help='Type of prey agent to use')
+	parser.add_argument('--field-size', dest='field_lengths', type=int, nargs='+', required=True, help='Length and width of the field')
+	parser.add_argument('--prey-type', dest='prey_type', type=str, required=True, choices=list(PREY_TYPES), help='Type of prey agent to use')
 	parser.add_argument('--n-catch', dest='n_catch', type=int, required=True, help='Number of hunters that have to surround the prey to catch it')
 	parser.add_argument('--steps-episode', dest='max_steps', type=int, required=True, help='Maximum number of steps an episode can to take')
-	
+
 	args = parser.parse_args()
-	n_layers = args.n_layers
-	buffer_size = args.buffer_size
-	gamma = args.gamma
-	use_gpu = args.use_gpu
-	dueling_dqn = args.dueling_dqn
-	use_ddqn = args.use_ddqn
-	use_tensorboard = args.use_tensorboard
-	tensorboard_details = args.tensorboard_details
-	layer_sizes = args.layer_sizes
-	tensorboard_freq = args.tensorboard_freq
-	hunters = args.hunters
-	field_lengths = args.field_lengths
-	preys = args.preys
-	prey_type = args.prey_type
-	n_catch = args.n_catch
-	max_steps = args.max_steps
-	
-	os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
-	
-	field_dims = len(field_lengths)
-	if 2 >= field_dims > 0:
-		if field_dims == 1:
-			field_size = (field_lengths[0], field_lengths[0])
-			sight = field_lengths[0]
-		else:
-			field_size = (field_lengths[0], field_lengths[1])
-			sight = max(field_lengths[0], field_lengths[1])
-	else:
-		print('[ARGS ERROR] Field size must either be composed of only 1 or 2 arguments; %d were given. Exiting program' % field_dims)
+	field = field_size_and_sight(args.field_lengths)
+	if field is None:
 		return
-	
-	n_hunters = len(hunters)
-	n_preys = len(preys)
-	log_dir = Path(__file__).parent.absolute().parent.absolute() / 'logs'
-	models_dir = Path(__file__).parent.absolute().parent.absolute() / 'models'
-	log_filename = ('test_pursuit_dqn_%dx%d-field_%d-hunters_%d-catch' % (field_size[0], field_size[1], n_hunters, n_catch)) + '_best'
-	model_path = (models_dir / 'pursuit_dqn' / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-hunters' % n_hunters)) / ('%s' % prey_type) / 'best'
-	
-	sys.stdout = open(log_dir / (log_filename + '_log.txt'), 'a')
-	sys.stderr = open(log_dir / (log_filename + '_err.txt'), 'w')
-	
-	print('#############################')
-	print('Starting LB Foraging DQN Test')
-	print('#############################')
-	print('Environment setup')
-	env = PursuitEnv(hunters, preys, field_size, n_hunters, n_catch, max_steps)
+	field_size, sight = field
+	setup_jax(args.fraction, args.use_gpu)
+	hunters, n_hunters = args.hunters, len(args.hunters)
+
+	log_dir, data_dir, models_dir = resolve_dirs(args)
+	model_path = models_dir / 'pursuit_dqn' / ('%dx%d-field' % field_size) / ('%d-hunters' % n_hunters) / ('%s-prey' % args.prey_type) / args.model_dir
+	log_dir.mkdir(parents=True, exist_ok=True)
+	log_name = 'test_pursuit_dqn_%dx%d-field_%d-hunters_%d-catch_%s_%s' % (*field_size, n_hunters, args.n_catch, args.model_dir, timestamp())
+	logger = make_test_logger('pursuit_dqn_test', log_dir / (log_name + '.log'))
+
+	env = PursuitEnv([(hunter, 0) for hunter in hunters], [(prey, PREY_TYPES[args.prey_type]) for prey in args.preys], field_size, sight, args.n_catch,
+	                 args.max_steps, rng_seed=RNG_SEED, render_mode=['human', 'rgb_array'] if args.use_render else None)
 	env.seed(RNG_SEED)
-	rng_gen = np.random.default_rng(RNG_SEED)
-	
-	print('Setup multi-agent DQN')
-	obs_dims = [field_size[0], field_size[1], 2, 2, n_hunters + 1] * (n_hunters + n_preys)
-	agents_dqns = MultiAgentDQN(n_hunters, hunters, len(Action), n_layers, nn.relu, layer_sizes, buffer_size, gamma, MultiDiscrete(obs_dims),
-								use_gpu, dueling_dqn, use_ddqn, False, use_tensorboard, tensorboard_details)
-	
-	agents_dqns.load_models(('%d-catch' % n_catch), model_path)
-	
-	print('Testing trained model')
-	env.seed(TEST_RNG_SEED)
-	rng_gen = np.random.default_rng(TEST_RNG_SEED)
-	np.random.seed(TEST_RNG_SEED)
-	init_pos_hunter = {'hunter_1': (0, 5), 'hunter_2': (7, 0)}
-	# for hunter in hunters:
-	# 	hunter_idx = hunters.index(hunter)
-	# 	init_pos_hunter[hunter] = (hunter_idx // n_hunters, hunter_idx % n_hunters)
-	init_pos_prey = {'prey_1': (0, 9)}
-	# for prey in preys:
-	# 	prey_idx = preys.index(prey)
-	# 	init_pos_prey[prey] = (max(field_size[0] - (prey_idx // n_preys) - 1, 0), max(field_size[1] - (prey_idx % n_preys) - 1, 0))
-	env.spawn_hunters(init_pos_hunter)
-	env.spawn_preys(init_pos_prey)
-	obs, *_ = env.reset()
-	epoch = 0
-	history = []
-	game_over = False
-	print(env.field)
-	while not game_over:
-		
-		actions = []
-		for a_id in agents_dqns.agent_ids:
-			agent_dqn = agents_dqns.agent_dqns[a_id]
-			a_idx = agents_dqns.agent_ids.index(a_id)
-			q_values = agent_dqn.q_network.apply(agent_dqn.online_state.params, obs[a_idx])
-			action = q_values.argmax(axis=-1)
-			action = jax.device_get(action)
-			actions += [action]
-		actions = np.array(actions)
-		print(' '.join([str(Action(action)) for action in actions]))
-		next_obs, rewards, finished, timeout, infos = env.step(actions)
-		history += [get_history_entry(obs, actions, hunters)]
-		obs = next_obs
-		print(env.field)
-		
-		if finished or epoch >= max_steps:
-			game_over = True
-		
-		sys.stdout.flush()
-		epoch += 1
-	
-	print('Epochs needed to finish: %d' % epoch)
-	print('Test history:')
-	print(history)
-	
+	hunter_dqns = [load_dqn(build_dqn(len(Action), args.n_layers, args.layer_sizes, args.gamma, args.dueling_dqn, args.use_ddqn, False), model_path,
+	                        '%d-catch_%s' % (args.n_catch, hunter), (0,)) for hunter in hunters]
+	logger.info('Testing models in %s' % model_path)
+
+	run_steps = []
+	for run in range(args.n_runs):
+		obs, *_ = env.reset()
+		logger.info('Run %d start:\n%s' % (run + 1, env.get_env_log()))
+		history = []
+		finished = timeout = False
+		while not (finished or timeout):
+			hunter_actions = [greedy_action(q_values(hunter_dqns[h_idx], obs[h_idx], (0,))) for h_idx in range(n_hunters)]
+			next_obs, rewards, finished, timeout, info = env.step(np.array(hunter_actions + prey_actions(env)))
+			history += [history_entry(obs, hunter_actions)]
+			obs = next_obs
+			if args.use_render:
+				env.render()
+		run_steps += [len(history)]
+		logger.info('Run %d: %s after %d steps' % (run + 1, 'finished' if finished else 'timeout', len(history)))
+		if args.history:
+			logger.info('Run %d history:\n%s' % (run + 1, '\n'.join(' | '.join(entry) for entry in history)))
+
+	logger.info('Average steps: %.1f' % np.mean(run_steps))
+	print('Average steps: %.1f' % np.mean(run_steps))
+	env.close()
+
 
 if __name__ == '__main__':
 	main()

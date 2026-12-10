@@ -37,7 +37,7 @@ WARMUP = 800
 USE_SHELL = false
 DATA_DIR = "/cfs/home/u001669/research/agent_legibility/data"
 TRACKER_DIR = ""
-LOGS_DIR = "/cfs/home/u001669/research/agent_legibility/logs/lb-foraging"
+LOGS_DIR = "/cfs/home/u001669/research/agent_legibility/logs/pursuit"
 MODELS_DIR = "/cfs/home/u001669/research/agent_legibility/models"
 # An empty string uses the trainer's default threshold (0.9).
 TRAIN_THRESH = 0.95
