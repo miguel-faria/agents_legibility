@@ -400,6 +400,7 @@ class PursuitEnv(Env):
 				valid_pos.remove(prey_pos)
 
 		else:
+			self._prey_alive_ids = self._prey_ids.copy()
 			for prey in self._prey_ids:
 				self._agents[prey].pos = init_pos[prey]
 				self._agents[prey].alive = True
@@ -486,6 +487,7 @@ class PursuitEnv(Env):
 		self._field = np.zeros(self._field_size)
 		self.spawn_hunters(hunter_pos)
 		self.spawn_preys(prey_pos)
+		self._n_preys_alive = int(len(self._prey_alive_ids))			# step updates it after each move; reset must as well
 		
 		obs = self.make_obs()
 		info = self.get_info()
@@ -808,6 +810,7 @@ class TargetPursuitEnv(PursuitEnv):
 
 		else:
 			assert self._target_id in init_pos.keys(), 'When giving starting positions for preys, target prey %s must be among them' % self._target_id
+			self._prey_alive_ids = [prey for prey in self._prey_ids if prey in init_pos]
 			for prey in init_pos.keys():
 				self._agents[prey].pos = init_pos[prey]
 				self._agents[prey].alive = True

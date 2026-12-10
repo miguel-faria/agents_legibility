@@ -33,6 +33,11 @@ def run_launcher(launcher, path):
 	return [call.args[0] for call in run.call_args_list]
 
 
+def line(path, key):
+	"""The 'KEY = value' line of a TOML config, so replacements follow the config's current values."""
+	return next(text for text in path.read_text(encoding='utf-8').splitlines() if text.startswith(key + ' ='))
+
+
 def option(command, name):
 	return command[command.index(name) + 1]
 
@@ -82,7 +87,7 @@ class PursuitJaxLauncherTests(unittest.TestCase):
 						self.assertEqual((args.n_leg_agents, args.leg_reward, args.opt_vdn, args.use_tracker),
 						                 (config.N_LEG_AGENTS, config.LEG_REWARD, config.OPT_VDN, config.USE_TRACKER))
 					else:
-						self.assertEqual(args.use_tensorboard, config.USE_TENSORBOARD)
+						self.assertEqual(args.use_tensorboard, config.USE_TRACKER)
 
 	def test_legible_configs_match_their_optimal_config(self):
 		# the legible models need the optimal models of the same configuration, in the same directories
@@ -97,7 +102,8 @@ class PursuitJaxLauncherTests(unittest.TestCase):
 				self.assertEqual(legible.OPT_VDN, optimal.USE_VDN)
 
 	def test_options(self):
-		path = self.custom(CONFIGS['single', 'local'], ('SEEDS = [6102023]', 'SEEDS = [1, 2]'), ('TRAIN_THRESH = ""', 'TRAIN_THRESH = 0'),
+		source = CONFIGS['single', 'local']
+		path = self.custom(source, (line(source, 'SEEDS'), 'SEEDS = [1, 2]'), ('TRAIN_THRESH = ""', 'TRAIN_THRESH = 0'),
 		                   ('MODELS_DIR = ""', 'MODELS_DIR = "models with spaces"'), ('CURRICULUM_PATH = ""', 'CURRICULUM_PATH = "a b.model"'),
 		                   ('USE_CNN = true', 'USE_CNN = false'), ('RESTART = false', 'RESTART = true'))
 		command = run_launcher(single_launcher, path)[0]
@@ -105,17 +111,24 @@ class PursuitJaxLauncherTests(unittest.TestCase):
 		self.assertEqual((args.seeds, args.min_train_performance, args.models_dir), ([1, 2], 0.0, 'models with spaces'))
 		self.assertEqual((args.use_general_model, args.curriculum_path, args.use_cnn), (True, 'a b.model', False))
 		self.assertEqual(args.restart_info, ['20230724-171745', '2-preys', '2'])
-		self.assertNotIn('--seeds', run_launcher(legible_launcher, CONFIGS['legible', 'local'])[0])
+		legible = self.custom(CONFIGS['legible', 'local'], (line(CONFIGS['legible', 'local'], 'SEEDS'), 'SEEDS = []'))
+		self.assertNotIn('--seeds', run_launcher(legible_launcher, legible)[0])
 
 	def test_invalid_configs_fail_before_launch(self):
 		for launcher, source, replacements in (
-			(single_launcher, CONFIGS['single', 'local'], (('PREY_TYPE = "idle"', 'PREY_TYPE = "other"'), ('N_CATCH = 2', 'N_CATCH = 5'),
-			                                               ('LIMITS = [1, 4]', 'LIMITS = [3, 2]'), ('LIMITS = [1, 4]', 'LIMITS = [0, 2]'),
-			                                               ('N_ENVS = 8', 'N_ENVS = 0'), ('GRAD_STEPS = 1', ''), ('[JAX]', '[OTHER]'),
-			                                               ('USE_HIGHER_CURRICULUM = false', 'USE_HIGHER_CURRICULUM = true'), ('SEEDS = [6102023]', 'SEEDS = []'),
-			                                               ('[TRAIN]', '[TRAIN]\nVERSION = "v2"'))),
-			(legible_launcher, CONFIGS['legible', 'local'], (('LEG_REWARD = "info"', 'LEG_REWARD = "x"'), ('N_LEG_AGENTS = 1', 'N_LEG_AGENTS = 3'),
-			                                                 ('USE_TRACKER', 'USE_TENSORBOARD'), ('EPS_DECAY =', 'EPS_DECAY = 0 #'), ('OPT_VDN = true', ''))),
+			(single_launcher, CONFIGS['single', 'local'], ((line(CONFIGS['single', 'local'], 'PREY_TYPE'), 'PREY_TYPE = "other"'),
+			                                               (line(CONFIGS['single', 'local'], 'N_CATCH'), 'N_CATCH = 5'),
+			                                               (line(CONFIGS['single', 'local'], 'LIMITS'), 'LIMITS = [3, 2]'),
+			                                               (line(CONFIGS['single', 'local'], 'LIMITS'), 'LIMITS = [0, 2]'),
+			                                               (line(CONFIGS['single', 'local'], 'N_ENVS'), 'N_ENVS = 0'),
+			                                               (line(CONFIGS['single', 'local'], 'GRAD_STEPS'), ''), ('[JAX]', '[OTHER]'),
+			                                               ('USE_HIGHER_CURRICULUM = false', 'USE_HIGHER_CURRICULUM = true'),
+			                                               (line(CONFIGS['single', 'local'], 'SEEDS'), 'SEEDS = []'),
+			                                               ('USE_TRACKER', 'USE_TENSORBOARD'), ('[TRAIN]', '[TRAIN]\nVERSION = "v2"'))),
+			(legible_launcher, CONFIGS['legible', 'local'], ((line(CONFIGS['legible', 'local'], 'LEG_REWARD'), 'LEG_REWARD = "x"'),
+			                                                 (line(CONFIGS['legible', 'local'], 'N_LEG_AGENTS'), 'N_LEG_AGENTS = 3'),
+			                                                 ('USE_TRACKER', 'USE_TENSORBOARD'), ('EPS_DECAY =', 'EPS_DECAY = 0 #'),
+			                                                 (line(CONFIGS['legible', 'local'], 'OPT_VDN'), ''))),
 		):
 			for old, new in replacements:
 				with self.subTest(launcher=launcher.__name__, old=old, new=new):
@@ -126,12 +139,13 @@ class PursuitJaxLauncherTests(unittest.TestCase):
 					run.assert_not_called()
 
 	def test_wrappers_use_the_launchers_and_configs(self):
-		for kind in ('single', 'legible'):
-			wrapper = (ROOT / 'scripts' / ('run_train_pursuit_%s_vdn_dqn_jax_slurm_conda.sh' % kind)).read_text(encoding='utf-8')
+		# run_train_dqn_slurm_conda.sh maps pursuit {optimal|legible} jax to the launcher and its slurm/local configs
+		wrapper = (ROOT / 'scripts' / 'run_train_dqn_slurm_conda.sh').read_text(encoding='utf-8')
+		for kind, agent_type in (('single', 'optimal'), ('legible', 'legible')):
 			with self.subTest(kind=kind):
-				self.assertIn('run_train_pursuit_%s_vdn_dqn_jax.py --config "$config"' % kind, wrapper)
+				self.assertIn('pursuit:%s:jax) launcher=run_train_pursuit_%s_vdn_dqn_jax.py; cluster_config=pursuit_vdn_%s_dqn_jax_slurm.toml; '
+							  'local_config=pursuit_vdn_%s_dqn_jax_local.toml ;;' % (agent_type, kind, kind, kind), wrapper)
 				for place in ('local', 'slurm'):
-					self.assertIn('env_configs/pursuit_vdn_%s_dqn_jax_%s.toml' % (kind, place), wrapper)
 					self.assertTrue(CONFIGS[kind, place].is_file())
 
 	def test_optimal_then_legible_end_to_end(self):
@@ -139,24 +153,28 @@ class PursuitJaxLauncherTests(unittest.TestCase):
 		tmp = Path(self.temp_dir.name)
 		(tmp / 'data' / 'configs').mkdir(parents=True)
 		(tmp / 'data' / 'configs' / 'q_network_architectures.yaml').write_text((ROOT / 'data' / 'configs' / 'q_network_architectures.yaml').read_text())
-		small = (('FIELD_LEN = 10', 'FIELD_LEN = 4'), ('EPISODE_STEPS = 400', 'EPISODE_STEPS = 15'), ('N_CATCH = 2', 'N_CATCH = 1'),
-		         ('LIMITS = [1, 4]', 'LIMITS = [1, 2]'), ('BUFFER_SIZE = 5000', 'BUFFER_SIZE = 300'), ('BATCH_SIZE = 32', 'BATCH_SIZE = 8'),
-		         ('N_ENVS = 8', 'N_ENVS = 4'), ('CHUNK_STEPS = 500', 'CHUNK_STEPS = 10'), ('WARMUP = 800', 'WARMUP = 20'),
-		         ('DATA_DIR = ""', 'DATA_DIR = "%s"' % (tmp / 'data').as_posix()), ('LOGS_DIR = ""', 'LOGS_DIR = "%s"' % (tmp / 'logs').as_posix()),
-		         ('MODELS_DIR = ""', 'MODELS_DIR = "%s"' % (tmp / 'models').as_posix()), ('EPS_STEPS = ', 'EPS_STEPS = 300 #'))
+		small = {'FIELD_LEN': 'FIELD_LEN = 4', 'EPISODE_STEPS': 'EPISODE_STEPS = 15', 'N_CATCH': 'N_CATCH = 1', 'LIMITS': 'LIMITS = [1, 2]',
+		         'BUFFER_SIZE': 'BUFFER_SIZE = 300', 'BATCH_SIZE': 'BATCH_SIZE = 8', 'N_ENVS': 'N_ENVS = 4', 'CHUNK_STEPS': 'CHUNK_STEPS = 10',
+		         'WARMUP': 'WARMUP = 20', 'ITERATIONS': 'ITERATIONS = 12', 'SEEDS': 'SEEDS = [7]', 'EPS_STEPS': 'EPS_STEPS = 300',
+		         'DATA_DIR': 'DATA_DIR = "%s"' % (tmp / 'data').as_posix(), 'LOGS_DIR': 'LOGS_DIR = "%s"' % (tmp / 'logs').as_posix(),
+		         'MODELS_DIR': 'MODELS_DIR = "%s"' % (tmp / 'models').as_posix()}
 		env = dict(os.environ, WANDB_MODE='disabled', JAX_PLATFORMS='cpu', PYTHONPATH=os.pathsep.join([str(ROOT / 'src'), str(ROOT)]))
-		for kind, iterations in (('single', ('ITERATIONS = 2000', 'ITERATIONS = 12')), ('legible', ('ITERATIONS = 1500', 'ITERATIONS = 12'))):
+		for kind in ('single', 'legible'):
+			source = CONFIGS[kind, 'local']
 			config = tmp / ('%s.toml' % kind)
-			config.write_text(self.custom(CONFIGS[kind, 'local'], iterations, *small).read_text(encoding='utf-8'), encoding='utf-8')
+			config.write_text(self.custom(source, *((line(source, key), new) for key, new in small.items())).read_text(encoding='utf-8'),
+			                  encoding='utf-8')
 			result = subprocess.run([sys.executable, str(ROOT / 'scripts' / ('run_train_pursuit_%s_vdn_dqn_jax.py' % kind)), '--config', str(config)],
 			                        env=env, capture_output=True, text=True, timeout=900)
 			self.assertEqual(result.returncode, 0, result.stderr[-2000:])
 			self.assertNotIn('Caught', result.stdout)
+		prey_type = single_launcher.load_config(CONFIGS['single', 'local']).PREY_TYPE
 		for kind in ('single', 'legible'):
 			for n in (1, 2):
-				best = tmp / 'models' / ('pursuit_%s_vdn_dqn_jax' % kind) / '4x4-field' / '2-hunters' / 'idle-prey' / 'best' / ('%d-preys_single_model.model' % n)
+				best = (tmp / 'models' / ('pursuit_%s_vdn_dqn_jax' % kind) / '4x4-field' / '2-hunters' / ('%s-prey' % prey_type) / 'best' /
+				        ('%d-preys_single_model.model' % n))
 				self.assertTrue(best.is_file(), best)
-		perf = yaml.safe_load((tmp / 'data' / 'performances' / 'pursuit' / 'train_legible_performances_idle_vdn_jax.yaml').read_text())
+		perf = yaml.safe_load((tmp / 'data' / 'performances' / 'pursuit' / ('train_legible_performances_%s_vdn_jax.yaml' % prey_type)).read_text())
 		self.assertEqual(set(perf['4x4']['2-hunters']), {'1-preys', '2-preys'})
 
 

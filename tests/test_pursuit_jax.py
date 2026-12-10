@@ -262,6 +262,35 @@ class TestFixes(unittest.TestCase):
 			self.make(n_catch=4, field=(2, 5))
 
 
+class TestNumpyEnvFixes(unittest.TestCase):
+	"""Fixes to the NumPy pursuit envs themselves."""
+
+	def test_preys_alive_after_reset(self):
+		# n_preys_alive was only updated by step, so it read 0 (or the previous episode's count) right after reset
+		from dl_envs.pursuit.pursuit_env import PursuitEnv, TargetPursuitEnv
+		hunters, preys = [('hunter_1', 0), ('hunter_2', 0)], [('prey_%d' % idx, 0) for idx in range(1, 4)]
+		for env in (PursuitEnv(hunters, preys, (7, 7), 7, 2, 10), TargetPursuitEnv(hunters, preys, (7, 7), 7, 'prey_1', 2, 10, use_layer_obs=True)):
+			env.seed(3)
+			for _ in range(2):
+				_, info = env.reset()
+				self.assertEqual(env.n_preys_alive, 3)
+				self.assertEqual(info['preys_left'], 3)
+				env.step([4] * 5)
+				self.assertEqual(env.n_preys_alive, len(env.prey_alive_ids))
+
+	def test_preys_alive_with_given_positions(self):
+		# spawn_preys with given positions (a reset with freeze_pos) did not bring caught preys back into play
+		from dl_envs.pursuit.pursuit_env import TargetPursuitEnv
+		env = TargetPursuitEnv([('h1', 1), ('h2', 1)], [('p1', 0), ('p2', 0)], (7, 7), 7, 'p1', 2, 10, use_layer_obs=True, freeze_pos=True)
+		env.seed(3)
+		env.reset()
+		env._prey_alive_ids.remove('p2')
+		env._agents['p2'].alive = False
+		env.reset()
+		self.assertEqual(env.prey_alive_ids, ['p1', 'p2'])
+		self.assertEqual(env.n_preys_alive, 2)
+
+
 class TestJaxUsage(unittest.TestCase):
 
 	def setUp(self):

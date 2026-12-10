@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from scripts import run_train_lb_vdn_single_dqn_jax as single_launcher
 from scripts import run_train_lb_vdn_legible_dqn_jax as legible_launcher
+from scripts import run_train_lb_vdn_single_dqn as numpy_launcher  # holds the run loop
 
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / 'scripts' / 'env_configs'
@@ -19,7 +20,7 @@ LEGIBLE_SLURM_CONFIG = CONFIG_DIR / 'lb_vdn_legible_dqn_jax_slurm.toml'
 
 def run_launcher(launcher, path):
 	with patch.object(sys, 'argv', ['launcher', '--config', str(path)]), \
-			patch.object(launcher.subprocess, 'run') as run, \
+			patch.object(numpy_launcher.subprocess, 'run') as run, \
 			contextlib.redirect_stdout(io.StringIO()):
 		launcher.main()
 	return [call.args[0] for call in run.call_args_list]
@@ -45,7 +46,7 @@ class JaxLauncherTests(unittest.TestCase):
 
 	def assert_fails(self, launcher, path):
 		with patch.object(sys, 'argv', ['launcher', '--config', str(path)]), \
-				patch.object(launcher.subprocess, 'run') as run, \
+				patch.object(numpy_launcher.subprocess, 'run') as run, \
 				contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
 			launcher.main()
 		run.assert_not_called()

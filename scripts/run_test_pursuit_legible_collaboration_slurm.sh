@@ -1,7 +1,11 @@
 #!/bin/bash
 
+# Usage: bash scripts/run_test_pursuit_legible_collaboration_slurm.sh [-n tests] [-m mode] [-s start run] [-j tests per job]
+#        [--preys N] [--hunters N] [--prey-type idle|random|greedy] [--field N] [--jax]
+# On artemis/poseidon/maia it submits one chained sbatch job per chunk of -j tests, elsewhere it runs all the tests locally.
+
 date;hostname;pwd
-options=$(getopt -o n:,m:,s:,j: -l food:,spawn:,field:,prey-type:,preys: -- "$@")
+options=$(getopt -o n:,m:,s:,j: -l preys:,hunters:,prey-type:,field:,jax -- "$@") || exit 1
 if [ "$HOSTNAME" = "artemis" ] || [ "$HOSTNAME" = "poseidon" ] || [ "$HOSTNAME" = "maia" ] ; then
   logs_dir="/mnt/scratch-artemis/miguelfaria/logs/pursuit"
   data_dir="/mnt/data-artemis/miguelfaria/deep_rl/data"
@@ -25,6 +29,7 @@ do
     --hunters) n_hunters=${2}; shift ;;
     --prey-type) prey_type=${2}; shift ;;
     --field) field_len=${2}; shift ;;
+    --jax) jax_flag=" --jax" ;;
     (--) shift; break ;;
     (-*) echo "$0: error - unrecognized option $1" 1>&2; exit 1 ;;
     (*) break ;;
@@ -119,7 +124,7 @@ if [ "$HOSTNAME" = "artemis" ] || [ "$HOSTNAME" = "poseidon" ] || [ "$HOSTNAME" 
 #SBATCH --partition=a6000
 #SBATCH --dependency=afterok:${job_id}
 source $conda_dir/bin/activate drl_env
-python ${script_path}/run_test_pursuit_legible_collaboration.py --tests ${end_test} --start-run ${start_test} --mode ${test_mode} --field-len ${field_len} --preys ${max_preys} --hunters ${n_hunters} --prey-type ${prey_type} --logs-dir ${logs_dir} --models-dir ${models_dir} --data-dir ${data_dir}
+python ${script_path}/run_test_pursuit_legible_collaboration.py --tests ${end_test} --start-run ${start_test} --mode ${test_mode} --field-len ${field_len} --preys ${max_preys} --hunters ${n_hunters} --prey-type ${prey_type}${jax_flag} --logs-dir ${logs_dir} --models-dir ${models_dir} --data-dir ${data_dir}
 conda deactivate
 EOF
 
@@ -140,7 +145,7 @@ EOF
 #SBATCH --output=job-%x-%j.out
 #SBATCH --partition=a6000
 source $conda_dir/bin/activate drl_env
-python ${script_path}/run_test_pursuit_legible_collaboration.py --tests ${end_test} --start-run ${start_test} --mode ${test_mode} --field-len ${field_len} --preys ${max_preys} --hunters ${n_hunters} --prey-type ${prey_type} --logs-dir ${logs_dir} --models-dir ${models_dir} --data-dir ${data_dir}
+python ${script_path}/run_test_pursuit_legible_collaboration.py --tests ${end_test} --start-run ${start_test} --mode ${test_mode} --field-len ${field_len} --preys ${max_preys} --hunters ${n_hunters} --prey-type ${prey_type}${jax_flag} --logs-dir ${logs_dir} --models-dir ${models_dir} --data-dir ${data_dir}
 conda deactivate
 EOF
 
@@ -149,7 +154,7 @@ EOF
     echo "Job ID: "$job_id""
   done
 else
-  python "$script_path"/run_test_pursuit_legible_collaboration.py --tests "$max_tests" --mode "$test_mode" --preys "$max_preys" --hunters "$n_hunters" --prey-type "$prey_type"
+  python "$script_path"/run_test_pursuit_legible_collaboration.py --tests "$max_tests" --start-run "$start_run" --mode "$test_mode" --field-len "$field_len" --preys "$max_preys" --hunters "$n_hunters" --prey-type "$prey_type"$jax_flag
 fi
 
 conda deactivate

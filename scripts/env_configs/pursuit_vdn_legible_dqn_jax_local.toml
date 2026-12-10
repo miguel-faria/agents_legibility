@@ -72,10 +72,10 @@ EPS_STEPS = 50000
 # Pursuit environment configuration parameters (PursuitJax; one hunter per DQN.N_AGENTS, preys spawned in LIMITS)
 [ENV]
 FIELD_LEN = 10
-EPISODE_STEPS = 400
+EPISODE_STEPS = 500
 # Hunters needed to catch a prey (1 to 4)
 N_CATCH = 2
 CATCH_REWARD = 5.0
 # "idle", "greedy" or "random"
-PREY_TYPE = "idle"
+PREY_TYPE = "random"
 LIMITS = [1, 4]

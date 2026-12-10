@@ -21,7 +21,7 @@ def main():
 	
 	rng_key = jax.random.PRNGKey(123)
 	keys = jax.random.split(rng_key, env.num_allies + 1)
-	rng_key = keys[0]
+	rng_key, key = keys[0], keys[1]
 
 	obs, state = env.reset(key)
 	print(obs['ally_0'].shape)

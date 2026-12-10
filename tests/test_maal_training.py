@@ -1,11 +1,11 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 import numpy as np
 
+from scripts import maal_training
 from scripts.maal_training import parser
-from scripts import train_maal_lb_foraging, train_maal_pursuit
 from dl_algos.ctde_policies import DQNPolicy, PPOPolicy
 from dl_algos.maal import BayesianInference, RNNInference
 from trainers.train_maal import ForagingAdapter, PursuitAdapter, action_likelihoods
@@ -36,12 +36,12 @@ class MAALTrainingScriptTests(unittest.TestCase):
 
     def test_scripts_initialize_environment_and_policy_before_training(self):
         cases = (
-            (train_maal_lb_foraging, "lb_foraging", FoodCOOPLBForaging, "dqn", "bayesian", DQNPolicy, BayesianInference),
-            (train_maal_pursuit, "pursuit", TeamPursuitEnv, "ppo", "rnn", PPOPolicy, RNNInference),
+            ("lb_foraging", FoodCOOPLBForaging, "dqn", "bayesian", DQNPolicy, BayesianInference),
+            ("pursuit", TeamPursuitEnv, "ppo", "rnn", PPOPolicy, RNNInference),
         )
-        for script, environment, env_type, policy, inference, policy_type, inference_type in cases:
+        for environment, env_type, policy, inference, policy_type, inference_type in cases:
             with self.subTest(environment=environment):
-                args = parser(environment, script.DEFAULTS).parse_args([
+                args = parser(environment, maal_training.DEFAULTS[environment]).parse_args([
                     "--policy", policy, "--inference", inference, "--episodes", "1",
                 ])
 
@@ -57,9 +57,25 @@ class MAALTrainingScriptTests(unittest.TestCase):
                     self.assertIn(maal.export_agent_policy(0).act(maal.policy_inputs(observations)[0]),
                                   range(env.action_dim))
 
-                with patch.object(script, "train", side_effect=check_initialized) as training:
-                    script.main(args)
+                with patch.object(maal_training, "train", side_effect=check_initialized) as training:
+                    maal_training.main(environment, args)
                 training.assert_called_once()
+
+    def test_command_line_selects_the_environment(self):
+        for environment, agent_option in (("lb_foraging", "--players"), ("pursuit", "--hunters")):
+            with self.subTest(environment=environment):
+                argv = ["maal_training.py", environment, agent_option, "3", "--episodes", "2"]
+                adapter = Mock(side_effect=RuntimeError)
+                with patch.object(maal_training.sys, "argv", argv), \
+                     patch.dict(maal_training.ADAPTERS, {environment: adapter}), \
+                     self.assertRaises(RuntimeError):
+                    maal_training.main()
+                # agents, goals, size, max steps, seed
+                self.assertEqual(adapter.call_args.args, (3, 2, 8, 100, 0))
+        for argv in (["maal_training.py"], ["maal_training.py", "unknown", "--episodes", "2"]):
+            with self.subTest(argv=argv), patch.object(maal_training.sys, "argv", argv), self.assertRaises(SystemExit):
+                maal_training.main()
+        self.assertEqual(maal_training.DEFAULTS["pursuit"]["output"], Path("models/maal_pursuit"))
 
 
 class MAALTrainingEnvironmentTests(unittest.TestCase):

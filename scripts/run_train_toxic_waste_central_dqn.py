@@ -1,25 +1,30 @@
 #! /usr/bin/env python
+"""
+Launch the centralized (joint policy) toxic waste DQN trainer (src/trainers/train_waste_centralized_dqn.py) once per game level.
+The field size of each run is read from the level's layout in <data-dir>/configs/layouts/toxic_waste/<level>.yaml.
+"""
+import argparse
 import shlex
 import subprocess
+import sys
 import time
-import argparse
+
+import yaml
 
 from pathlib import Path
 
 
-src_dir = Path(__file__).parent.absolute().parent.absolute() / 'src' / 'trainers'
-log_dir = Path(__file__).parent.absolute().parent.absolute() / 'logs' / 'pursuit'
+ROOT_DIR = Path(__file__).resolve().parent.parent
+TRAINER = ROOT_DIR / 'src' / 'trainers' / 'train_waste_centralized_dqn.py'
 USE_SHELL = False
 
 # DQN params
 N_AGENTS = 2
 BUFFER = 10000
 GAMMA = 0.9
-ARQUITECTURE = "v3"
-TENSORBOARD_DATA = [str(log_dir), 50, 25, '.log']
+ARCHITECTURE = "v3"
 USE_DUELING = True
 USE_DDQN = True
-USE_VDN = True
 USE_CNN = True
 USE_TENSORBOARD = True
 
@@ -34,128 +39,114 @@ INIT_EPS = 1.0
 FINAL_EPS = 0.05
 EPS_DECAY = 0.08	# for log eps
 # EPS_DECAY = 0.5	# for linear eps
-CYCLE_EPS = 0.97
 EPS_TYPE = "log"
 USE_GPU = True
-RESTART = False
 DEBUG = False
-RESTART_INFO = ["20230724-171745", "food_5x4_cycle_2", 2]
 PRECOMP_FRAC = 0.3
 
 # Environment params
-MAX_PREYS = 4
-HUNTER_CLASSES = 1
-N_REQUIRED_HUNTER = 2
-FIELD_LENGTH = 10
+ENV_VERSION = 2
+GAME_LEVELS = ['level_one']
+PROBLEM_TYPE = 'full'
+PROBLEM_TYPES = ['only_movement', 'move_catch', 'pick_one', 'only_green', 'green_yellow', 'all_balls', 'full']
 STEPS_EPISODE = 400
 WARMUP_STEPS = STEPS_EPISODE * 2
 USE_RENDER = False
-PREY_TYPE = 'idle'
-
-parser = argparse.ArgumentParser()
-parser.add_argument('--batch-size', dest='batch_size', type=int, required=False, default=BATCH_SIZE)
-parser.add_argument('--buffer-size', dest='buffer_size', type=int, required=False, default=BUFFER)
-parser.add_argument('--catch-reward', dest='catch_reward', type=float, required=False, default=5.0, help='Reward for catching a prey')
-parser.add_argument('--data-dir', dest='data_dir', type=str, default='',
-					help='Directory to retrieve data regarding configs and model performances, if left blank using default location')
-parser.add_argument('--eps-decay', dest='eps_decay', type=float, required=False, default=EPS_DECAY, help='Epsilon decay.')
-parser.add_argument('--eps-type', dest='eps_type', type=str, required=False, choices=['linear', 'log', 'exp', 'epoch'], default=EPS_TYPE,
-                    help='Type of epsilon decay.')
-parser.add_argument('--episode-steps', dest='max_steps', type=int, required=False, default=STEPS_EPISODE, help='Maximum number of steps per episode.')
-parser.add_argument('--field-len', dest='field_len', type=int, required=False, default=FIELD_LENGTH, help='Length of the field of the environment')
-parser.add_argument('--final-eps', dest='final_eps', type=float, required=False, default=FINAL_EPS, help='Minimum epsilon greedy.')
-parser.add_argument('--iterations', dest='n_iterations', type=int, required=False, default=N_ITERATIONS, help='Number of iterations per training cycle')
-parser.add_argument('--hunters', dest='n_hunters', type=int, required=False, default=N_AGENTS, help='Number of hunters to spawn')
-parser.add_argument('--limits', dest='limits', nargs=2, type=int, required=False, default=[1, MAX_PREYS], help='Minimum and maximum number of preys')
-parser.add_argument('--logs-dir', dest='logs_dir', type=str, default='', help='Directory to store logs, if left blank stored in default location')
-parser.add_argument('--models-dir', dest='models_dir', type=str, default='', help='Directory to store trained models, if left blank stored in default location')
-parser.add_argument('--online-lr', dest='online_lr', type=float, default=ONLINE_LR, help='Learning rate for the online model.')
-parser.add_argument('--prey-type', dest='prey_type', type=str, required=False, choices=['idle', 'random', 'greedy'], default=PREY_TYPE,
-                    help='Type of prey to be caught')
-parser.add_argument('--start-eps', dest='start_eps', type=float, required=False, default=INIT_EPS, help='Starting value for exploration epsilon greedy.')
-parser.add_argument('--target-lr', dest='target_lr', type=float, default=TARGET_LR, help='Learning rate for the target model.')
-parser.add_argument('--tracker-dir', dest='logs', type=str, required=False, default='', help='Directory to store the performance logs.')
-parser.add_argument('--train-thresh', dest='train_thresh', type=float, required=False, default=None, help='Minimum performance threshold to skip model training.')
-parser.add_argument('--use-lower-curriculum', dest='use_lower_model', action='store_true',
-					help='Flag that signals the use of curriculum learning with a model with one less food item spawned.')
-parser.add_argument('--use-higher-curriculum', dest='use_higher_model', action='store_true',
-					help='Flag that signals the use of curriculum learning with a model with one more food item spawned.')
-parser.add_argument('--improve-trained-model', dest='improve_trained_model', action='store_true',
-					help='FLag that signals curriculum learning to continue improving previous trained model for the number of hunters and preys spawned.')
-parser.add_argument('--use-general-model', dest='use_general_model', action='store_true',
-					help='Flag that signals using curriculum learning using a model as initial weights.')
-parser.add_argument('--curriculum-path', dest='curriculum_path', type=str, default='', help='Path to the curriculum model to use.')
-parser.add_argument('--warmup', dest='warmup', type=int, default=WARMUP_STEPS, help='Number of steps to collect data before starting train')
 
 
-input_args = parser.parse_args()
-batch_size = input_args.batch_size
-buffer_size = input_args.buffer_size
-catch_reward = input_args.catch_reward
-data_dir = input_args.data_dir
-eps_decay = input_args.eps_decay
-eps_type = input_args.eps_type
-final_eps = input_args.final_eps
-field_len = input_args.field_len
-n_iterations = input_args.n_iterations
-limits = input_args.limits
-logs_dir = input_args.logs_dir
-models_dir = input_args.models_dir
-max_steps = input_args.max_steps
-n_hunters = input_args.n_hunters
-n_required_hunters = n_hunters
-online_lr = input_args.online_lr
-prey_type = input_args.prey_type
-start_eps = input_args.start_eps
-target_lr = input_args.target_lr
-tracker_logs = input_args.logs
-train_thresh = input_args.train_thresh
-use_lower_model = input_args.use_lower_model
-use_higher_model = input_args.use_higher_model
-use_general_model = input_args.use_general_model
-improve_trained_model = input_args.improve_trained_model
-curriculum_path = input_args.curriculum_path
-warmup = input_args.warmup
+def field_size(data_dir: Path, level: str) -> tuple:
+	"""Rows and columns of a level's layout, the order ToxicWasteEnv expects for terrain_size."""
+	layout = data_dir / 'configs' / 'layouts' / 'toxic_waste' / (level + '.yaml')
+	with layout.open() as layout_file:
+		field = yaml.safe_load(layout_file)['field']
+	return len(field), len(field[0])
 
-for i in (reversed(range(limits[0], limits[1] + 1)) if use_higher_model else range(limits[0], limits[1] + 1)):
-	n_spawn_preys = i
-	HUNTER_IDS = [('h%d' % (idx + 1)) for idx in range(n_hunters)]
-	PREY_IDS = [('p%d' % (idx + 1)) for idx in range(n_spawn_preys)]
-	prey_type = input_args.prey_type
-	args = (" --n-agents %d --architecture %s --buffer %d --gamma %f --iterations %d --batch %d --train-freq %d "
-			"--target-freq %d --alpha %f --tau %f --init-eps %f --final-eps %f --eps-decay %f --eps-type %s --warmup-steps %d "
-			"--hunter-ids %s --prey-ids %s --hunter-classes %d --prey-type %s --field-size %d --n-hunters-catch %d --steps-episode %d --catch-reward %f"
-			% (n_hunters, ARQUITECTURE, buffer_size, GAMMA,                                                                                  # DQN parameters
-			   n_iterations, batch_size, TRAIN_FREQ, TARGET_FREQ, online_lr, target_lr, start_eps, final_eps, eps_decay, eps_type, warmup,    # Train parameters
-			   ' '.join(HUNTER_IDS), ' '.join(PREY_IDS), HUNTER_CLASSES, prey_type, field_len, n_required_hunters, max_steps, catch_reward))  # Environment parameters
-	args += ((" --dueling" if USE_DUELING else "") + (" --ddqn" if USE_DDQN else "") + (" --render" if USE_RENDER else "") + ("  --gpu" if USE_GPU else "") +
-			 (" --cnn" if USE_CNN else "") + (" --tensorboard" if USE_TENSORBOARD else "") + (" --vdn" if USE_VDN else "") +
-			 (" --restart --restart-info %s %s %s" % (RESTART_INFO[0], RESTART_INFO[1], str(RESTART_INFO[2])) if RESTART else "") +
-			 (" --debug" if DEBUG else "") + (" --fraction %f" % PRECOMP_FRAC) + (" --models-dir %s" % models_dir if models_dir != '' else "") +
-			 (" --data-dir %s" % data_dir if data_dir != '' else "") + (" --logs-dir %s" % logs_dir if logs_dir != '' else "") +
-			 (" --use-lower-model" if use_lower_model else "") + (" --use-higher-model" if use_higher_model else "") +
-			 (" --use-general-model --curriculum-path %s" % curriculum_path if use_general_model else "") + (" --improve-trained-model" if improve_trained_model else '') +
-			 (" --tracker-dir %s" % tracker_logs if tracker_logs != '' else "") + (" --train-performance %f" % train_thresh if train_thresh is not None else ""))
 
-	command = "python " + str(src_dir / 'train_waste_centralized_dqn.py') + args
-	if not USE_SHELL:
-		command = shlex.split(command)
-		
-	print(command)
-	start_time = time.time()
-	try:
-		subprocess.run(command, shell=USE_SHELL, check=True)
-	
-	except subprocess.CalledProcessError as e:
-		print(e.output)
-		
-	except KeyboardInterrupt as ki:
-		print('Caught keyboard interrupt by user: %s Exiting....' % ki)
-		break
-		
-	except Exception as e:
-		print('Caught general exception: %s' % e)
-		
-	wall_time = time.time() - start_time
-	print('Finished training, took %.3f seconds' % wall_time)
+def build_command(input_args, level: str, rows: int, cols: int) -> str:
+	tracker_dir = input_args.tracker_dir or str((Path(input_args.logs_dir) if input_args.logs_dir else ROOT_DIR / 'logs') / 'toxic_waste')
+	args = (" --nagents %d --architecture %s --buffer %d --gamma %f --iterations %d --batch %d --train-freq %d --target-freq %d "
+			"--alpha %f --tau %f --init-eps %f --final-eps %f --eps-decay %f --eps-type %s --warmup-steps %d --fraction %f "
+			"--version %d --game-levels %s --max-env-steps %d --field-size %d %d --problem-type %s --tensorboardDetails %s 50 25 .log"
+			% (input_args.n_agents, shlex.quote(ARCHITECTURE), input_args.buffer_size, GAMMA, input_args.n_iterations, input_args.batch_size,		# DQN parameters
+			   TRAIN_FREQ, TARGET_FREQ, input_args.online_lr, input_args.target_lr, input_args.start_eps, input_args.final_eps,					# Train parameters
+			   input_args.eps_decay, input_args.eps_type, input_args.warmup, PRECOMP_FRAC,
+			   input_args.env_version, shlex.quote(level), input_args.max_steps, rows, cols, input_args.problem_type, shlex.quote(tracker_dir)))	# Environment parameters
+	args += ((" --dueling" if USE_DUELING else "") + (" --ddqn" if USE_DDQN else "") + (" --cnn" if USE_CNN else "") +
+			 (" --gpu" if USE_GPU else "") + (" --tensorboard" if USE_TENSORBOARD else "") + (" --render" if USE_RENDER else "") +
+			 (" --debug" if DEBUG else "") + (" --has-pick-all" if input_args.has_pick_all else "") +
+			 (" --buffer-smart-add --buffer-method %s" % input_args.buffer_method if input_args.buffer_smart_add else "") +
+			 (" --use-curriculum --curriculum-model %s" % shlex.quote(input_args.curriculum_model) if input_args.curriculum_model else "") +
+			 (" --restart --checkpoint-file %s" % shlex.quote(input_args.checkpoint_file) if input_args.checkpoint_file else "") +
+			 (" --models-dir %s" % shlex.quote(input_args.models_dir) if input_args.models_dir else "") +
+			 (" --data-dir %s" % shlex.quote(input_args.data_dir) if input_args.data_dir else "") +
+			 (" --logs-dir %s" % shlex.quote(input_args.logs_dir) if input_args.logs_dir else ""))
+	return shlex.quote(sys.executable) + " " + shlex.quote(str(TRAINER)) + args
 
+
+def main():
+	parser = argparse.ArgumentParser(description='Launch train_waste_centralized_dqn.py once per toxic waste game level')
+	parser.add_argument('--agents', dest='n_agents', type=int, required=False, default=N_AGENTS, help='Number of agents in the environment')
+	parser.add_argument('--batch-size', dest='batch_size', type=int, required=False, default=BATCH_SIZE)
+	parser.add_argument('--buffer-size', dest='buffer_size', type=int, required=False, default=BUFFER)
+	parser.add_argument('--buffer-method', dest='buffer_method', type=str, required=False, default='uniform', choices=['uniform', 'weighted'],
+						help='Method of deciding how to add new experience samples when replay buffer is full')
+	parser.add_argument('--buffer-smart-add', dest='buffer_smart_add', action='store_true',
+						help='Flag denoting the use of smart sample add to experience replay buffer instead of first-in first-out')
+	parser.add_argument('--checkpoint-file', dest='checkpoint_file', type=str, default='',
+						help='JSON file with the iteration and temperature of a previous training, to restart from it')
+	parser.add_argument('--curriculum-model', dest='curriculum_model', type=str, default='', help='Model to use as a starting point (curriculum learning)')
+	parser.add_argument('--data-dir', dest='data_dir', type=str, default='',
+						help='Directory to retrieve data regarding configs and layouts, if left blank using default location')
+	parser.add_argument('--dry-run', dest='dry_run', action='store_true', help='Only print the commands that would be launched')
+	parser.add_argument('--env-version', dest='env_version', type=int, choices=[1, 2], default=ENV_VERSION, help='Toxic waste environment version')
+	parser.add_argument('--eps-decay', dest='eps_decay', type=float, required=False, default=EPS_DECAY, help='Epsilon decay.')
+	parser.add_argument('--eps-type', dest='eps_type', type=str, required=False, choices=['linear', 'log', 'exp', 'epoch'], default=EPS_TYPE,
+						help='Type of epsilon decay.')
+	parser.add_argument('--episode-steps', dest='max_steps', type=int, required=False, default=STEPS_EPISODE, help='Maximum number of steps per episode.')
+	parser.add_argument('--final-eps', dest='final_eps', type=float, required=False, default=FINAL_EPS, help='Minimum epsilon greedy.')
+	parser.add_argument('--has-pick-all', dest='has_pick_all', action='store_true',
+						help='All green and yellow balls have to be picked before the human exits')
+	parser.add_argument('--iterations', dest='n_iterations', type=int, required=False, default=N_ITERATIONS, help='Number of training iterations')
+	parser.add_argument('--levels', dest='levels', type=str, nargs='+', default=GAME_LEVELS,
+						help='Game levels to train, layouts in <data-dir>/configs/layouts/toxic_waste/')
+	parser.add_argument('--logs-dir', dest='logs_dir', type=str, default='', help='Directory to store logs, if left blank stored in default location')
+	parser.add_argument('--models-dir', dest='models_dir', type=str, default='', help='Directory to store trained models, if left blank stored in default location')
+	parser.add_argument('--online-lr', dest='online_lr', type=float, default=ONLINE_LR, help='Learning rate for the online model.')
+	parser.add_argument('--problem-type', dest='problem_type', type=str, choices=PROBLEM_TYPES, default=PROBLEM_TYPE,
+						help='Simplification of the toxic waste problem to train')
+	parser.add_argument('--start-eps', dest='start_eps', type=float, required=False, default=INIT_EPS, help='Starting value for exploration epsilon greedy.')
+	parser.add_argument('--target-lr', dest='target_lr', type=float, default=TARGET_LR, help='Learning rate for the target model.')
+	parser.add_argument('--tracker-dir', dest='tracker_dir', type=str, required=False, default='',
+						help='Directory for the wandb/tensorboard files, if left blank <logs-dir>/toxic_waste')
+	parser.add_argument('--warmup', dest='warmup', type=int, default=WARMUP_STEPS, help='Number of steps to collect data before starting train')
+	input_args = parser.parse_args()
+
+	data_dir = Path(input_args.data_dir) if input_args.data_dir else ROOT_DIR / 'data'
+	for level in input_args.levels:
+		try:
+			rows, cols = field_size(data_dir, level)
+		except (OSError, KeyError, TypeError, IndexError, yaml.YAMLError) as exc:
+			parser.error('Cannot read the field of level %s: %s' % (level, exc))
+		print('Launching training script for level %s (%dx%d field)' % (level, rows, cols))
+		command = build_command(input_args, level, rows, cols)
+		if not USE_SHELL:
+			command = shlex.split(command)
+		print(command)
+		if input_args.dry_run:
+			continue
+		start_time = time.time()
+		try:
+			subprocess.run(command, shell=USE_SHELL, check=True)
+		except subprocess.CalledProcessError as e:
+			print(e.output)
+		except KeyboardInterrupt as ki:
+			print('Caught keyboard interrupt by user: %s Exiting....' % ki)
+			break
+		except Exception as e:
+			print('Caught general exception: %s' % e)
+		wall_time = time.time() - start_time
+		print('Finished training, took %.3f seconds' % wall_time)
+
+
+if __name__ == '__main__':
+	main()

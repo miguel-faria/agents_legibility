@@ -1,4 +1,10 @@
 #! /usr/bin/env python
+"""
+Launch the LB-Foraging optimal DQN trainers from a TOML configuration, once per number of foods spawned in ENV.LIMITS. TRAIN.VERSION
+selects the trainer: "v1" -> src/trainers/train_lb_single_dqn.py, "v2"/"v3"/"jax" -> src/trainers/train_lb_single_dqn_<VERSION>.py.
+Examples: scripts/env_configs/lb_vdn_single_dqn.toml and scripts/env_configs/lb_vdn_single_dqn_slurm_s{8,10,15,20}.toml.
+The flag builders and run loop below are shared with the legible and JAX LB launchers.
+"""
 import argparse
 import shlex
 import subprocess
@@ -36,64 +42,83 @@ CONFIG_SCHEMA = {
 		'FOOD_LVL': int, 'USE_RENDER': bool, 'LIMITS': list, 'NO_FORCE_COOP': bool,
 	},
 }
+# Settings of the NumPy-trainer DQN cycles only, absent from the legible and JAX configurations
+CYCLE_KEYS = ('MAX_CYCLES', 'CYCLE_EPS', 'CYCLE_TYPE')
+CHOICES = {
+	'EPS_TYPE': ('linear', 'log', 'exp', 'epoch'),
+	'BUFFER_METHOD': ('uniform', 'weighted'),
+}
+OPTIONAL = {'ENV': {'OBS_LAYOUT': (str, 'legacy')}}
+VERSIONS = ('v1', 'v2', 'v3', 'jax')
 
 
-def load_config(path):
-	return load_toml_config(path, CONFIG_SCHEMA, {
-		'EPS_TYPE': ('linear', 'log', 'exp', 'epoch'),
-		'BUFFER_METHOD': ('uniform', 'weighted'),
-		'VERSION': ('v1', 'v2', 'v3', 'jax'),
-	}, optional={'ENV': {'OBS_LAYOUT': (str, 'legacy')}})
-
-
-def check_obs_layout(config):
+def check_obs_layout(config, versions):
+	"""OBS_LAYOUT = "fixed" is only implemented by the trainers of the given versions."""
 	if config.OBS_LAYOUT not in OBS_LAYOUTS:
 		raise ValueError('OBS_LAYOUT must be one of %s' % ', '.join(OBS_LAYOUTS))
-	if config.OBS_LAYOUT != 'legacy' and config.VERSION not in ('v2', 'jax'):
-		raise ValueError('OBS_LAYOUT = "%s" requires VERSION = "v2" or "jax"' % config.OBS_LAYOUT)
+	if config.OBS_LAYOUT != 'legacy' and config.VERSION not in versions:
+		raise ValueError('OBS_LAYOUT = "%s" requires VERSION = %s' % (config.OBS_LAYOUT, ' or '.join('"%s"' % v for v in versions)))
 	return config
 
 
-def main():
-	parser = argparse.ArgumentParser(description='Launch LB-Foraging VDN DQN training from a TOML configuration.')
-	parser.add_argument('--config', type=Path, required=True, help='Path to a .toml configuration file')
-	cli = parser.parse_args()
-	try:
-		config = check_obs_layout(load_config(cli.config))
-	except ValueError as exc:
-		parser.error(str(exc))
+def load_config(path):
+	return check_obs_layout(load_toml_config(path, CONFIG_SCHEMA, dict(CHOICES, VERSION=VERSIONS), optional=OPTIONAL), ('v2', 'jax'))
 
-	for i in (reversed(range(config.LIMITS[0], config.LIMITS[1] + 1)) if config.USE_HIGHER_CURRICULUM
-			  else range(config.LIMITS[0], config.LIMITS[1] + 1)):
-		print('Launching training script for %d foods spawned' % i)
-		args = (" --nagents %d --architecture %s --buffer %d --gamma %f --iterations %d --max-cycles %d --batch %d --train-freq %d "
-				"--target-freq %d --alpha %f --tau %f --init-eps %f --final-eps %f --eps-decay %f --eps-type %s --warmup-steps %d --cycle-eps-decay %f "
-				"--player-level %d --field-size %d --n-food %d --food-level %d --steps-episode %d --n-foods-spawn %d "
-				% (config.N_AGENTS, shlex.quote(config.ARCHITECTURE), config.BUFFER_SIZE, config.GAMMA,
-				   config.ITERATIONS, config.MAX_CYCLES, config.BATCH_SIZE, config.TRAIN_FREQ, config.TARGET_FREQ,
-				   config.ONLINE_LR, config.TARGET_LR, config.START_EPS, config.FINAL_EPS, config.EPS_DECAY,
-				   config.EPS_TYPE, config.WARMUP, config.CYCLE_EPS, config.PLAYER_LEVEL, config.FIELD_LEN,
-				   config.N_FOODS, config.FOOD_LVL, config.EPISODE_STEPS, i))
-		args += ((" --dueling" if config.USE_DUELING else "") + (" --ddqn" if config.USE_DDQN else "") +
-				 (" --render" if config.USE_RENDER else "") + (" --gpu" if config.USE_GPU else "") +
-				 (" --cnn" if config.USE_CNN else "") + (" --tensorboard" if config.USE_TENSORBOARD else "") +
-				 (" --restart --restart-info %s" % ' '.join(shlex.quote(value) for value in config.RESTART_INFO) if config.RESTART else "") +
-				 (" --debug" if config.DEBUG else "") + (" --vdn" if config.USE_VDN else "") +
-				 (" --fraction %f" % config.PRECOMP_FRAC) + (" --cycle-type %s" % shlex.quote(config.CYCLE_TYPE)) +
-				 (" --models-dir %s" % shlex.quote(config.MODELS_DIR) if config.MODELS_DIR else "") +
-				 (" --data-dir %s" % shlex.quote(config.DATA_DIR) if config.DATA_DIR else "") +
-				 (" --logs-dir %s" % shlex.quote(config.LOGS_DIR) if config.LOGS_DIR else "") +
-				 (" --use-lower-model" if config.USE_LOWER_CURRICULUM else "") +
-				 (" --use-higher-model" if config.USE_HIGHER_CURRICULUM else "") +
-				 (" --buffer-smart-add --buffer-method %s" % config.BUFFER_METHOD if config.BUFFER_SMART_ADD else "") +
-				 (" --tracker-dir %s" % shlex.quote(config.TRACKER_DIR) if config.TRACKER_DIR else "") +
-				 (" --train-performance %f" % config.TRAIN_THRESH if config.TRAIN_THRESH is not None else "") +
-				 (" --no-force-coop" if config.NO_FORCE_COOP else "") +
-				 (" --obs-layout %s" % config.OBS_LAYOUT if config.OBS_LAYOUT != 'legacy' else "") +
-				 (" --improve-trained-model" if config.IMPROVE_TRAINED_MODEL else "") + 
-				 (" --seeds %s" % ' '.join([str(seed) for seed in config.SEEDS]) if config.SEEDS is not None else ""))
-		trainer = TRAINERS_DIR / ('train_lb_single_dqn%s.py' % ('_' + config.VERSION if config.VERSION != 'v1' else ''))
-		command = "python " + shlex.quote(str(trainer)) + args
+
+def common_args(config, n_foods_spawn, eps_type=None, eps_decay=None):
+	"""Trainer flags shared by the LB optimal and legible trainers (NumPy and JAX), for n_foods_spawn foods spawned."""
+	args = (" --architecture %s --buffer %d --gamma %f --iterations %d --batch %d --train-freq %d --target-freq %d "
+			"--alpha %f --tau %f --init-eps %f --final-eps %f --eps-decay %f --eps-type %s --warmup-steps %d "
+			"--player-level %d --field-size %d --n-food %d --food-level %d --steps-episode %d --n-foods-spawn %d --fraction %f"
+			% (shlex.quote(config.ARCHITECTURE), config.BUFFER_SIZE, config.GAMMA, config.ITERATIONS, config.BATCH_SIZE,
+			   config.TRAIN_FREQ, config.TARGET_FREQ, config.ONLINE_LR, config.TARGET_LR, config.START_EPS, config.FINAL_EPS,
+			   config.EPS_DECAY if eps_decay is None else eps_decay, config.EPS_TYPE if eps_type is None else eps_type,
+			   config.WARMUP, config.PLAYER_LEVEL, config.FIELD_LEN, config.N_FOODS, config.FOOD_LVL, config.EPISODE_STEPS,
+			   n_foods_spawn, config.PRECOMP_FRAC))
+	args += ((" --dueling" if config.USE_DUELING else "") + (" --ddqn" if config.USE_DDQN else "") +
+			 (" --gpu" if config.USE_GPU else "") + (" --cnn" if config.USE_CNN else "") + (" --vdn" if config.USE_VDN else "") +
+			 (" --restart --restart-info %s" % ' '.join(shlex.quote(value) for value in config.RESTART_INFO) if config.RESTART else "") +
+			 (" --debug" if config.DEBUG else "") +
+			 (" --models-dir %s" % shlex.quote(config.MODELS_DIR) if config.MODELS_DIR else "") +
+			 (" --data-dir %s" % shlex.quote(config.DATA_DIR) if config.DATA_DIR else "") +
+			 (" --logs-dir %s" % shlex.quote(config.LOGS_DIR) if config.LOGS_DIR else "") +
+			 (" --use-lower-model" if config.USE_LOWER_CURRICULUM else "") +
+			 (" --use-higher-model" if config.USE_HIGHER_CURRICULUM else "") +
+			 (" --buffer-smart-add --buffer-method %s" % config.BUFFER_METHOD if config.BUFFER_SMART_ADD else "") +
+			 (" --tracker-dir %s" % shlex.quote(config.TRACKER_DIR) if config.TRACKER_DIR else "") +
+			 (" --train-performance %f" % config.TRAIN_THRESH if config.TRAIN_THRESH is not None else "") +
+			 (" --no-force-coop" if config.NO_FORCE_COOP else "") +
+			 (" --improve-trained-model" if config.IMPROVE_TRAINED_MODEL else ""))
+	return args
+
+
+def numpy_args(config):
+	"""Flags of the NumPy-env trainers only (optimal and legible)."""
+	return (" --render" if config.USE_RENDER else "") + (" --obs-layout %s" % config.OBS_LAYOUT if config.OBS_LAYOUT != 'legacy' else "")
+
+
+def trainer_command(trainer, args, config):
+	"""The trainer's command line; --seeds takes any number of values, so it goes last."""
+	return "python " + shlex.quote(str(trainer)) + args + (" --seeds %s" % ' '.join(str(seed) for seed in config.SEEDS) if config.SEEDS else "")
+
+
+def build_command(config, n_foods_spawn):
+	args = (" --nagents %d" % config.N_AGENTS + common_args(config, n_foods_spawn) + numpy_args(config) +
+			" --max-cycles %d --cycle-eps-decay %f --cycle-type %s" % (config.MAX_CYCLES, config.CYCLE_EPS, shlex.quote(config.CYCLE_TYPE)) +
+			(" --tensorboard" if config.USE_TENSORBOARD else ""))
+	return trainer_command(TRAINERS_DIR / ('train_lb_single_dqn%s.py' % ('_' + config.VERSION if config.VERSION != 'v1' else '')), args, config)
+
+
+def foods_order(config):
+	"""Numbers of foods to train, from the largest when the curriculum starts from the model with one more food."""
+	foods = range(config.LIMITS[0], config.LIMITS[1] + 1)
+	return reversed(foods) if config.USE_HIGHER_CURRICULUM else foods
+
+
+def run(config, build):
+	for n_foods_spawn in foods_order(config):
+		print('Launching training script for %d foods spawned' % n_foods_spawn)
+		command = build(config, n_foods_spawn)
 		if not config.USE_SHELL:
 			command = shlex.split(command)
 
@@ -110,6 +135,17 @@ def main():
 			print('Caught general exception: %s' % exc)
 
 		print('Finished training, took %.3f seconds' % (time.time() - start_time))
+
+
+def main(description='Launch LB-Foraging VDN DQN training from a TOML configuration.', load=load_config, build=build_command):
+	parser = argparse.ArgumentParser(description=description)
+	parser.add_argument('--config', type=Path, required=True, help='Path to a .toml configuration file')
+	cli = parser.parse_args()
+	try:
+		config = load(cli.config)
+	except ValueError as exc:
+		parser.error(str(exc))
+	run(config, build)
 
 
 if __name__ == '__main__':

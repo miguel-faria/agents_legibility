@@ -17,6 +17,7 @@ fulfilled by a subset of team members.
 | `src/dl_envs/` | Environments: `lb_foraging` (cooperative Level-Based Foraging), `lb_foraging_jax` (pure-JAX copy of the cooperative LB-Foraging env, usable with `vmap`/`lax.scan`), `pursuit` (predator–prey / pursuit-evasion), `pursuit_jax` (pure-JAX target pursuit env based on `TargetPursuitEnv` with its bugs fixed, usable with `vmap`/`lax.scan`; not compatible with NumPy pursuit models), plus `toxic_waste` and `robot_warehouse` |
 | `src/dl_algos/` | JAX/Flax deep RL algorithms: `dqn.py` (DQN, double/dueling DQN), `single_model_madqn.py` (shared-model multi-agent DQN with optional VDN), `multi_model_madqn.py`, `q_networks.py` |
 | `src/dl_utilities/` | Replay buffers and helper utilities |
+| `src/utilities/tests/` | Code shared by the evaluation scripts in `tests/` (`legible_collaboration.py`: CLI options, setup, team composition, result files and parallel runs of the legible-collaboration tests; `dqn_play.py`: loading and querying DQN models, keyboard actions and LB food locations for the model tests and the interactive scripts) |
 | `src/agents/` | Agent wrappers, including theory-of-mind agents used when testing legible collaboration |
 | `src/trainers/train_*.py` | Training entry points (one per scenario/algorithm) |
 | `scripts/run_train_*.py` | Launchers holding the default hyper-parameters; they call the `src/trainers/train_*.py` scripts once per number of objectives |
@@ -25,7 +26,7 @@ fulfilled by a subset of team members.
 | `data/configs/` | Network architectures (`q_network_architectures.yaml`) and field layouts (`layouts/lb_foraging/field_configs.yaml`) |
 | `data/performances/` | YAML files tracking the best training performance per configuration (used to skip/resume training) |
 | `models/`, `logs/` | Default output locations for trained models and training logs |
-| `tests/` | Unit tests and interactive/evaluation scripts |
+| `tests/` | Unit tests and interactive/evaluation scripts. Model tests without launchers: `test_lb_dqn_model.py` (per-agent models of `train_lb_dqn.py`, or `--centralized` ones of `train_lb_centralized_madqn.py`), `test_pursuit_dqn_model.py` (per-hunter models of `train_pursuit_dqn.py`), `test_pursuit_single_dqn_model.py` (optimal Pursuit models, or legible ones with `--legible`). Interactive: `test_lb_models_human.py` and `test_pursuit_env_human.py` (`--help` lists the controllers and examples) |
 
 ## Installation
 
@@ -118,7 +119,7 @@ to `models/`, `logs/` and `data/performances/` in the repository root.
 | Pursuit | optimal, one network per agent | DQN | the trainer directly (no launcher) | `train_pursuit_dqn.py` |
 | Toxic waste | centralized | DQN | `python scripts/run_train_toxic_waste_central_dqn.py` | `train_waste_centralized_dqn.py` |
 | SMAX (experimental) | optimal | DQN | the trainer directly (no launcher) | `train_smax_single_dqn.py` |
-| LB-Foraging, Pursuit | MAAL | DQN or PPO policy | `python scripts/train_maal_lb_foraging.py`, `python scripts/train_maal_pursuit.py` | `train_maal.py` |
+| LB-Foraging, Pursuit | MAAL | DQN or PPO policy | `python scripts/maal_training.py {lb_foraging\|pursuit}` | `train_maal.py` |
 
 The LB-Foraging DQN versions in bold are the current ones. `v1` (optimal and legible) does not support the mixed
 scenario (`NO_FORCE_COOP`). `OBS_LAYOUT = "fixed"` is supported by `v2` and `jax` (NumPy optimal launcher), `v2` (NumPy
@@ -145,8 +146,10 @@ Known issues:
 - Legible NumPy DQN training with VDN (`USE_VDN = true` / `--vdn`) fails when it builds `LegibleSingleMADQN`: it reads
   `.shape` from the environment's `gymnasium.spaces.Tuple` observation space, which is `None`. The JAX legible trainers do
   not use `LegibleSingleMADQN` and train VDN models.
-- The toxic waste launcher calls the right trainer, but its command line has not been checked against the trainer's
-  options. Its options (`--hunters`, `--prey-type`, `--catch-reward`) look copied from the Pursuit launcher.
+- The toxic waste launcher (`--levels`, `--problem-type`, `--env-version`, `--dry-run`, ...) builds a command line the
+  trainer accepts, launching it once per level with the field size read from the level's layout. The trainer itself
+  does not run yet: `dl_envs/toxic_waste/toxic_waste_env_v1.py` imports `env.toxic_waste_env_base`, which does not exist,
+  and the trainer reads layouts from `data/configs/layouts/<level>.yaml` instead of `layouts/toxic_waste/`.
 
 Common launcher options:
 
@@ -393,32 +396,34 @@ exits if it is missing.
 
 ## Running on a Slurm cluster
 
-Each DQN launcher has a Slurm wrapper:
+The TOML-configured DQN launchers share one Slurm wrapper, `scripts/run_train_dqn_slurm_conda.sh`:
 
-| Scenario | Optimal | Legible |
-|----------|---------|---------|
-| LB-Foraging | `scripts/run_train_lb_single_vdn_dqn_slurm_conda.sh <toml>` | `scripts/run_train_lb_legible_vdn_dqn_slurm_conda.sh [<toml>]` |
-| LB-Foraging, JAX trainers | `scripts/run_train_lb_single_vdn_dqn_jax_slurm_conda.sh <toml>` | `scripts/run_train_lb_legible_vdn_dqn_jax_slurm_conda.sh [<toml>]` |
-| Pursuit | `scripts/run_train_pursuit_single_vdn_slurm_conda.sh` | `scripts/run_train_pursuit_legible_vdn_slurm_conda.sh` |
-| Pursuit, JAX trainers | `scripts/run_train_pursuit_single_vdn_dqn_jax_slurm_conda.sh [<toml>]` | `scripts/run_train_pursuit_legible_vdn_dqn_jax_slurm_conda.sh [<toml>]` |
+```bash
+bash scripts/run_train_dqn_slurm_conda.sh {lb_foraging|pursuit} {optimal|legible} [jax] [<toml>]
+```
 
-The LB-Foraging wrappers take the TOML configuration as their first argument. On cluster hosts the optimal wrapper
-requires it; there is one file per field size, `scripts/env_configs/lb_vdn_single_dqn_slurm_s{8,10,15,20}.toml`. The
-legible wrapper defaults to `scripts/env_configs/lb_vdn_legible_dqn_slurm.toml`. On other hosts the defaults are
-`lb_vdn_single_dqn.toml` and `lb_vdn_legible_dqn_local.toml`. The JAX wrappers work the same way with the `_jax` files
-(`lb_vdn_single_dqn_jax_slurm_s8.toml` as the cluster example, `lb_vdn_legible_dqn_jax_slurm.toml`,
-`lb_vdn_single_dqn_jax.toml` and `lb_vdn_legible_dqn_jax_local.toml`). The Pursuit JAX wrappers take an optional TOML too, defaulting to
-`pursuit_vdn_{single,legible}_dqn_jax_slurm.toml` on cluster hosts and `pursuit_vdn_{single,legible}_dqn_jax_local.toml` elsewhere. The NumPy Pursuit wrappers hold their launcher options
-inline, one command per host.
+| Arguments | Launcher | Default TOML on cluster hosts | Default TOML elsewhere |
+|-----------|----------|-------------------------------|------------------------|
+| `lb_foraging optimal` | `run_train_lb_vdn_single_dqn.py` | none: pass `lb_vdn_single_dqn_slurm_s{8,10,15,20}.toml` | `lb_vdn_single_dqn.toml` |
+| `lb_foraging legible` | `run_train_lb_vdn_legible_dqn.py` | `lb_vdn_legible_dqn_slurm.toml` | `lb_vdn_legible_dqn_local.toml` |
+| `lb_foraging optimal jax` | `run_train_lb_vdn_single_dqn_jax.py` | none: pass `lb_vdn_single_dqn_jax_slurm_s8.toml` | `lb_vdn_single_dqn_jax.toml` |
+| `lb_foraging legible jax` | `run_train_lb_vdn_legible_dqn_jax.py` | `lb_vdn_legible_dqn_jax_slurm.toml` | `lb_vdn_legible_dqn_jax_local.toml` |
+| `pursuit optimal jax` | `run_train_pursuit_single_vdn_dqn_jax.py` | `pursuit_vdn_single_dqn_jax_slurm.toml` | `pursuit_vdn_single_dqn_jax_local.toml` |
+| `pursuit legible jax` | `run_train_pursuit_legible_vdn_dqn_jax.py` | `pursuit_vdn_legible_dqn_jax_slurm.toml` | `pursuit_vdn_legible_dqn_jax_local.toml` |
+
+The default files are in `scripts/env_configs/`. The NumPy Pursuit trainers have their own wrappers,
+`scripts/run_train_pursuit_{single,legible}_vdn_slurm_conda.sh`, which hold their launcher options inline, one command
+per host.
 
 Adapt the `#SBATCH` header (partition, QoS, GPU type, time, mail address), the environment name and the host-specific
-paths (`--models-dir`, `--data-dir`, `--logs-dir` in the Pursuit wrappers, `MODELS_DIR`, `DATA_DIR`, `LOGS_DIR` in the
-LB-Foraging TOML files), then submit with `sbatch scripts/<wrapper>.sh [<toml>]`.
+paths (`--models-dir`, `--data-dir`, `--logs-dir` in the NumPy Pursuit wrappers, `MODELS_DIR`, `DATA_DIR`, `LOGS_DIR` in
+the TOML files), then submit with `sbatch scripts/run_train_dqn_slurm_conda.sh <arguments>` or
+`sbatch scripts/run_train_pursuit_{single,legible}_vdn_slurm_conda.sh`.
 
 On supported hosts, `bash scripts/slurm_train_launcher.sh {lb_foraging|pursuit} {optimal|legible} [jax] [<toml>]` selects the
-wrapper, applies the host-specific GPU, time, QoS and partition settings and passes any further arguments to the
-wrapper. With `jax` as the third argument it submits the vectorised JAX wrappers (`*_jax_slurm_conda.sh`), otherwise the
-NumPy ones; `jax` is only recognised in that position:
+wrapper, applies the host-specific GPU, time, QoS and partition settings (and the job name, for
+`run_train_dqn_slurm_conda.sh`) and passes any further arguments to the wrapper. With `jax` as the third argument it uses
+the vectorised JAX trainers, otherwise the NumPy ones; `jax` is only recognised in that position:
 
 ```bash
 bash scripts/slurm_train_launcher.sh lb_foraging optimal scripts/env_configs/lb_vdn_single_dqn_slurm_s8.toml
@@ -433,9 +438,13 @@ bash scripts/slurm_train_launcher.sh pursuit legible jax
 ## Evaluation
 
 After training, `scripts/run_test_lb_legible_collaboration.py` and `scripts/run_test_pursuit_legible_collaboration.py`
-(and their `.sh` / Slurm wrappers) evaluate teams that mix optimal and legible agents with theory-of-mind teammates;
-`scripts/run_test_lb_dqn.py`, `scripts/run_test_pursuit_dqn.py` and `scripts/run_test_lb_single_dqn_*.py` evaluate
-individual models. Use `--help` for the available test modes and options.
+evaluate teams that mix optimal and legible agents with theory-of-mind teammates (`tests/test_{lb,pursuit}_legible_collaboration.py`,
+whose shared code is in `src/utilities/tests/legible_collaboration.py`). Their wrappers
+`scripts/run_test_{lb,pursuit}_legible_collaboration_slurm.sh` split the runs into chained Slurm jobs of `-j` tests on the
+cluster hosts and run them all locally elsewhere. `scripts/run_test_lb_single_dqn.py --test-mode {full|single_food}`
+(Slurm wrapper `scripts/run_test_lb_single_dqn_slurm.sh`) evaluates the optimal LB-Foraging models, or the legible ones with
+`--legible` (results named `test_lb_foraging_legible_*`). Use `--help` for the
+available test modes and options.
 
 Results go to `data/performances/<scenario>/test_mode-<m>_...csv`, one row per test run. For each objective, `pred_steps` is
 the number of steps until the followers predict it without another mistake, and `pred_errors` is the number of steps in which a
@@ -667,15 +676,16 @@ LSTM weights are not compatible with the new JAX models.
 From the repository root, with the JAX environment activated:
 
 ```bash
-python scripts/train_maal_lb_foraging.py --policy dqn --inference bayesian --iterations 1000
-python scripts/train_maal_pursuit.py --policy ppo --inference rnn --iterations 1000
+python scripts/maal_training.py lb_foraging --policy dqn --inference bayesian --iterations 1000
+python scripts/maal_training.py pursuit --policy ppo --inference rnn --iterations 1000
 ```
 
-Each script holds its default configuration and initializes its environment, belief inference and DQN or PPO policy
-before calling the shared training loop in `src/trainers/train_maal.py`. They accept `--iterations`, `--episode-steps`, `--field-len`,
+The first argument selects the environment. `scripts/maal_training.py` holds the default configuration of each
+environment and initializes it, its belief inference and the DQN or PPO policy before calling the shared training loop
+in `src/trainers/train_maal.py`. It accepts `--iterations`, `--episode-steps`, `--field-len`,
 `--beta`, `--seed`, and `--models-dir`, plus `--players` and `--foods` for foraging or `--hunters` and `--preys` for
 pursuit. The original options `--episodes`, `--max-steps`, `--size`, `--agents`, `--goals`, and `--output` remain
-available as aliases; use `--help` for defaults. They sample one shared team goal each episode before resetting the
+available as aliases; use `maal_training.py <environment> --help` for defaults. Training samples one shared team goal each episode before resetting the
 environment. Foraging uses `FoodCOOPLBForaging` with all food present and requires all players to load a food.
 Pursuit uses `TeamPursuitEnv`, stationary prey, and ends an episode when the assigned prey is caught; at most
 four hunters can participate in a capture. These examples use full-field visibility: foraging observations list
