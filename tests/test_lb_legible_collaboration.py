@@ -394,7 +394,7 @@ def main():
 						help='Models to evaluate: v2 - one model per food location (train_lb_*_dqn_v2[_jax].py, train_lb_legible_dqn_jax.py); '
 						     'v3 - location-agnostic all_foods models (train_lb_*_dqn_v3[_jax].py), results saved with a "_v3" suffix')
 	parser.add_argument('--jax', dest='use_jax', action='store_true',
-						help='Evaluate the models of the JAX trainers (models/lb_coop_{single,legible}[_vdn]_dqn[_fixed-obs]_jax/), results saved '
+						help='Evaluate the models of the JAX trainers (models/lb_coop_{single,legible}_jax[_vdn]_dqn[_fixed-obs]/), results saved '
 						     'with a "_jax" suffix; the models are played in the NumPy environment, as the NumPy ones')
 	
 	args = parser.parse_args()
@@ -427,8 +427,9 @@ def main():
 	obs_layout = args.obs_layout
 	version = args.version
 	use_jax = args.use_jax
-	# JAX-trained models are kept in their own directories, with a "_jax" suffix after the observation layout one
-	layout_suffix = ('' if obs_layout == 'legacy' else '_fixed-obs') + ('_jax' if use_jax else '')
+	layout_suffix = '' if obs_layout == 'legacy' else '_fixed-obs'
+	# JAX-trained models are kept in their own directories, lb_coop_{single,legible}_jax[_vdn]_dqn[_fixed-obs] (as the JAX trainers save them)
+	jax_tag = '_jax' if use_jax else ''
 	
 	setup_jax(args.fraction, use_gpu)
 	field = field_size_and_sight(field_lengths)
@@ -439,8 +440,8 @@ def main():
 	log_filename = (('test_lb_coop_legibile%s_%dx%d-field_mode-%d_%d-foods_%d-food-level' % ('_jax' if use_jax else '', field_size[0], field_size[1], mode,
 	                                                                                        n_foods_spawn, food_level)) +
 	                '_' + timestamp())
-	leg_models_dir = models_dir / ('lb_coop_legible%s_dqn%s' % ('_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
-	opt_models_dir = models_dir / ('lb_coop_single%s_dqn%s' % ('_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
+	leg_models_dir = models_dir / ('lb_coop_legible%s%s_dqn%s' % (jax_tag, '_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
+	opt_models_dir = models_dir / ('lb_coop_single%s%s_dqn%s' % (jax_tag, '_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
 	
 	with open(data_dir / 'configs' / 'layouts' / 'lb_foraging' / 'field_configs.yaml') as config_file:
 		config_params = yaml.safe_load(config_file)

@@ -7,7 +7,7 @@ N_TESTS = 250         # Total number of test runs
 MODE = 2              # Team composition: 0 optimal leader and follower, 2 legible leader with optimal follower (see --mode)
 START_RUN = 0         # First run: 0 overwrites the results CSV, a later run appends to it
 TESTS_PER_JOB = 10    # Runs per chained Slurm job
-JAX = false           # true: models of the JAX trainers (models/lb_coop_*_dqn_jax/), results in "*_jax.csv" files (optional, default false)
+JAX = false           # true: models of the JAX trainers (models/lb_coop_[single|legible]_jax[_vdn]_dqn/), results in "*_jax.csv" files (optional, default false)
 
 # Environment parameters
 [ENV]

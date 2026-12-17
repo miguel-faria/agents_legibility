@@ -252,10 +252,12 @@ and network settings (`ARCHITECTURE`, `USE_CNN`, `USE_DUELING`, which must match
 counterpart and keeps the legible settings of `lb_vdn_legible_dqn_jax_local.toml`; `tests/test_lb_jax_launchers.py` checks
 that the pairs stay in sync.
 
-Each trainer uses the same CLI (plus the options below), model paths and `.model`/checkpoint formats as its NumPy
-counterpart, so the models are interchangeable. The best success rates go to separate JAX performance files: the NumPy
-file name with a `_jax` suffix (e.g. `train_performances_vdn_2a_jax.yaml`), so the JAX and NumPy trainers do not skip each
-other's configurations. The v3 trainers draw the target food uniformly at every reset, write
+Each trainer uses the same CLI (plus the options below) and `.model`/checkpoint formats as its NumPy counterpart, but
+keeps its models apart, in the NumPy directory name with a `_jax` suffix (after the `_fixed-obs` one):
+`models/lb_coop[_mixed]_{single,legible}[_vdn]_dqn[_fixed-obs]_jax/`. The legible JAX trainers read their optimal models
+from the JAX optimal directory, and `--jax` in the evaluation selects these models (see [Evaluation](#evaluation)). The
+best success rates go to separate JAX performance files: the NumPy file name with a `_jax` suffix (e.g.
+`train_performances_vdn_2a_jax.yaml`). The v3 trainers draw the target food uniformly at every reset, write
 `all_foods_single_model.model` and record a single success rate per configuration in
 `train_[legible_]performances..._all_foods_jax.yaml`. The shared code is in `lb_jax_common.py` and `lb_jax_legible_common.py`.
 
@@ -282,8 +284,8 @@ tests run in parallel. Extra options: `--n-envs`, `--chunk-steps`, `--grad-steps
   rate included) is the total of completed episodes so far and `control/episodes_in_chunk` the episodes finished in the
   last chunk.
 - `legacy` observations are identical to `FoodCOOPLBForaging`, including the quirks of its encoding. `fixed` matches
-  `FoodCOOPLBForaging(obs_layout='fixed')`, so its models are interchangeable with `train_lb_single_dqn_v2.py --obs-layout fixed`
-  (both use the `_fixed-obs` paths).
+  `FoodCOOPLBForaging(obs_layout='fixed')`, so its models work like those of `train_lb_single_dqn_v2.py --obs-layout fixed`
+  (stored under `_fixed-obs_jax` instead of `_fixed-obs`).
 - `--buffer-smart-add` replaces random samples once the buffer is full (`--buffer-method weighted` is not implemented).
 - `train_lb_single_dqn_v3_jax.py` does not accept v3's unused cycle options. With `--improve-trained-model` it continues
   from the best `all_foods` model (v3 stops with a `NameError`: it builds a per-location file name from an undefined
@@ -325,9 +327,10 @@ For one food, the launcher retains the original `log` epsilon schedule with deca
 to `models/lb_coop[_mixed]_legible_vdn_dqn/<F>x<F>-field/2-agents/<N>-foods_2-food-level/{<timestamp>,best}/` and
 performances to `data/performances/lb_foraging/train_legible_vdn_performances_2a[_mixed].yaml`.
 
-The vectorised JAX legible trainers (`scripts/run_train_lb_vdn_legible_dqn_jax.py`, see above) use the same directories,
-but their own performance files: `train_legible_vdn_performances_2a[_mixed][_all_foods]_jax.yaml` (`_all_foods` for
-`VERSION = "v3"`).
+The vectorised JAX legible trainers (`scripts/run_train_lb_vdn_legible_dqn_jax.py`, see above) save to
+`models/lb_coop[_mixed]_legible_vdn_dqn_jax/...`, load the optimal models from `models/lb_coop[_mixed]_single_vdn_dqn_jax/...`
+(train them with the JAX optimal launcher first) and use their own performance files:
+`train_legible_vdn_performances_2a[_mixed][_all_foods]_jax.yaml` (`_all_foods` for `VERSION = "v3"`).
 
 ## Training in Pursuit
 
@@ -486,7 +489,7 @@ whose shared code is in `src/utilities/tests/legible_collaboration.py`). Their w
 `scripts/run_test_{lb,pursuit}_legible_collaboration_slurm.sh` split the runs into chained Slurm jobs on the
 cluster hosts and run them all locally elsewhere. The LB one takes a single argument, the path of a TOML file (default
 `scripts/test_configs/lb_legible_collaboration_default.toml`) with a `[TEST]` table (`N_TESTS`, `MODE`, `START_RUN`,
-`TESTS_PER_JOB`) and an `[ENV]` table (`FIELD_LEN`, `MAX_FOODS`, `SPAWN_FOODS`); copy it per team mode or field, e.g.
+`TESTS_PER_JOB`, and the optional `JAX = true|false` for the JAX-trained models) and an `[ENV]` table (`FIELD_LEN`, `MAX_FOODS`, `SPAWN_FOODS`); copy it per team mode or field, e.g.
 `bash scripts/run_test_lb_legible_collaboration_slurm.sh scripts/test_configs/my_mode0.toml`. The Pursuit one takes
 `-j` tests per job and other getopt flags. `scripts/run_test_lb_single_dqn.py --test-mode {full|single_food}`
 (Slurm wrapper `scripts/run_test_lb_single_dqn_slurm.sh`) evaluates the optimal LB-Foraging models, or the legible ones with
@@ -500,10 +503,12 @@ objectives. The other columns are `num_steps`, `num_caught_foods` (preys for Pur
 `num_deadlocks`. The log file has, for each run, a record with its starting state and the joint action sent at every step. With `--paralell`, the runs execute in a pool of
 spawned processes, on CPU, each loading its own models and appending to the same log file. Models from the JAX trainers:
 
-- LB-Foraging: the per-location models of the v2 and JAX v2 trainers share paths and formats, so they need no option.
+- LB-Foraging: `--jax` (`USE_JAX` in the launcher, `JAX = true` in the Slurm wrapper's TOML) evaluates the models in
+  `models/lb_coop_{single,legible}[_vdn]_dqn[_fixed-obs]_jax/` instead of the NumPy ones, still in the NumPy env (the
+  models are compatible). Results and logs get a `_jax` suffix, so the JAX and NumPy teams of the same mode can be compared.
   `--version v3` evaluates the location-agnostic `all_foods` models of the v3 trainers (`VERSION` in the launcher). The
   ToM follower then acts on, and infers the target from, observations built for each candidate food: its own
-  observation would reveal the leader's target to a location-agnostic model. Results get a `_v3` suffix.
+  observation would reveal the leader's target to a location-agnostic model. Results get a `_v3` suffix (`_v3_jax` with `--jax`).
 - Pursuit: `--jax` (`USE_JAX` in the launcher) evaluates the models in `models/pursuit_{single,legible}[_vdn]_dqn_jax/` in
   the `PursuitJax` environment, with the ToM samples taken from `goal_obs`. Results get a `_jax` suffix. It needs CNN
   models (`--cnn`), since vector observations change size with the number of preys, and has no renderer (the env state

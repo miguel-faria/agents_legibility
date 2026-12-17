@@ -167,7 +167,7 @@ def main():
 	layout_suffix = '' if obs_layout == 'legacy' else '_fixed-obs'
 	log_filename = ('train_lb_coop_single_v3_jax_dqn_%dx%d-field_%d-agents_%d-foods_%d-food-level' % (field_size[0], field_size[1], n_agents, n_foods_spawn,
 	                                                                                                   food_level)) + '_' + start_time
-	model_path = (models_dir / ('lb_coop%s_single%s_dqn%s_jax' % ('_mixed' if not force_coop else '', '_vdn' if use_vdn else '', layout_suffix)) /
+	model_path = (models_dir / ('lb_coop%s_single_jax%s_dqn%s' % ('_mixed' if not force_coop else '', '_vdn' if use_vdn else '', layout_suffix)) /
 	              ('%dx%d-field' % field_size) / ('%d-agents' % n_agents) / ('%d-foods_%d-food-level' % (n_foods_spawn, food_level)))
 	perf_file = (data_dir / 'performances' / 'lb_foraging' /
 	             ('train_performances%s_%sa%s%s_all_foods_jax.yaml' % ('_vdn' if use_vdn else '', str(n_agents), '_mixed' if not force_coop else '', layout_suffix)))
