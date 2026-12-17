@@ -14,7 +14,7 @@ fulfilled by a subset of team members.
 
 | Path | Contents |
 |------|----------|
-| `src/dl_envs/` | Environments: `lb_foraging` (cooperative Level-Based Foraging), `lb_foraging_jax` (pure-JAX copy of the cooperative LB-Foraging env, usable with `vmap`/`lax.scan`), `pursuit` (predator–prey / pursuit-evasion), `pursuit_jax` (pure-JAX target pursuit env based on `TargetPursuitEnv` with its bugs fixed, usable with `vmap`/`lax.scan`; not compatible with NumPy pursuit models), plus `toxic_waste` and `robot_warehouse` |
+| `src/dl_envs/` | Environments: `lb_foraging` (cooperative Level-Based Foraging), `lb_foraging_jax` (pure-JAX copy of the cooperative LB-Foraging env, usable with `vmap`/`lax.scan`), `pursuit` (predator–prey / pursuit-evasion), `pursuit_jax` (pure-JAX target pursuit env based on `TargetPursuitEnv` with its bugs fixed, usable with `vmap`/`lax.scan`; not compatible with NumPy pursuit models), `overcooked_v2_jax` (wrapper of JaxMARL's OvercookedV2 with recipes as goals, in the interface of the JAX envs), plus `toxic_waste` and `robot_warehouse` |
 | `src/dl_algos/` | JAX/Flax deep RL algorithms: `dqn.py` (DQN, double/dueling DQN), `single_model_madqn.py` (shared-model multi-agent DQN with optional VDN), `multi_model_madqn.py`, `q_networks.py` |
 | `src/dl_utilities/` | Replay buffers and helper utilities |
 | `src/utilities/tests/` | Code shared by the evaluation scripts in `tests/` (`legible_collaboration.py`: CLI options, setup, team composition, result files and parallel runs of the legible-collaboration tests; `dqn_play.py`: loading and querying DQN models, keyboard actions and LB food locations for the model tests and the interactive scripts) |
@@ -117,6 +117,7 @@ to `models/`, `logs/` and `data/performances/` in the repository root.
 | Pursuit | optimal | PPO | `python scripts/run_train_pursuit_single_ppo.py` | `train_pursuit_single_ppo.py` |
 | Pursuit | legible | PPO | `python scripts/run_train_pursuit_legible_ppo.py` | `train_pursuit_legible_ppo.py` |
 | Pursuit | optimal, one network per agent | DQN | the trainer directly (no launcher) | `train_pursuit_dqn.py` |
+| Overcooked (prototype) | optimal | DQN, vectorised JAX (`OvercookedV2Jax`) | the trainer directly (no launcher) | `train_overcooked_single_dqn_jax.py` |
 | Toxic waste | centralized | DQN | `python scripts/run_train_toxic_waste_central_dqn.py` | `train_waste_centralized_dqn.py` |
 | SMAX (experimental) | optimal | DQN | the trainer directly (no launcher) | `train_smax_single_dqn.py` |
 | LB-Foraging, Pursuit | MAAL | DQN or PPO policy | `python scripts/maal_training.py {lb_foraging\|pursuit}` | `train_maal.py` |
@@ -394,6 +395,48 @@ and performances to `data/performances/pursuit/train[_legible]_performances_<pre
 trainer loads the optimal model from `pursuit_single[_vdn]_dqn_jax/.../best/` (`--use-opt-vdn` picks the VDN one) and
 exits if it is missing.
 
+## Training in Overcooked (prototype)
+
+`src/trainers/train_overcooked_single_dqn_jax.py` trains optimal models in JaxMARL's OvercookedV2 (`pip install --no-deps
+jaxmarl==0.2.0`, its other dependencies are already in `drl_env`) through `OvercookedV2Jax` (`src/dl_envs/overcooked_v2_jax/`),
+with the vectorised loop of the LB-Foraging JAX trainers (shared code in `src/trainers/overcooked_jax_common.py`). There is no
+launcher or legible trainer yet. The goal of an episode is the recipe (an index into the layout's possible recipes); an episode
+succeeds at the first correct delivery and times out after `--steps-episode` steps.
+
+- `--recipes I [J ...]` (default: every recipe of the layout) trains one model per recipe, `--all-recipes` one model with a
+  uniformly random recipe at each reset;
+- `--layout` is any OvercookedV2 layout (the grounded-coordination ones, e.g. `grounded_coord_simple`, have two recipes and
+  recipe indicators); `--agent-view-size K` limits the observations to a window, `--informed-agents` zeroes the recipe layers
+  of the other agents (optimal models should be trained with every agent informed, as the legibility reward shows the recipe to
+  all of them);
+- the agents' reward is the delivery reward plus a weight times OvercookedV2's shaped rewards (pot placements, plate and dish
+  pickups). The weight starts at `--shaped-reward` (default 1; 0 for the sparse delivery reward only) and goes linearly to
+  `--shaped-reward-final` over `--shaped-reward-steps` environment steps, then stays there (default: constant). The replay buffer
+  keeps the delivery and shaped rewards apart and applies the current weight to every sampled transition. Fading the weight to 0
+  removes the incentive to farm shaped rewards instead of delivering (a delivery ends the episode). The logs' "mean env return"
+  is the delivery reward alone, and the tests weigh the shaped rewards with the final weight;
+- `--negative-rewards`,
+  `--start-cooking-interaction` and `--random-agent-positions` (in training and tests) are OvercookedV2's options;
+- the tests start from random agent positions and directions (inside each agent's room): OvercookedV2 and the greedy test
+  policy are deterministic, so from the layout's fixed start all tests would be the same episode. `--fixed-test-positions`
+  tests from the layout's start instead (ignored with `--random-agent-positions`);
+- the tests follow the greedy policy, or with `--test-eps E` an epsilon-greedy one (one exploration draw per test episode and
+  step, for both agents). A greedy policy can get stuck in loops or with the agents blocking each other, which a little noise
+  breaks; with `--test-eps` the epsilon-greedy success rate picks the best model and is recorded in the performance file, and
+  the greedy success rate is logged too;
+- `--cnn` uses a CNN over the channels-last grid (choose an architecture whose pooling layers fit the grid, the trainer
+  refuses one that does not), otherwise an MLP over the flattened grid. The other flags are those of the Pursuit JAX trainers.
+
+```bash
+PYTHONPATH=$PWD/src python src/trainers/train_overcooked_single_dqn_jax.py --layout grounded_coord_simple --architecture v3 --cnn --vdn --ddqn \
+    --dueling --gamma 0.99 --buffer 100000 --batch 128 --train-freq 1 --target-freq 10 --tau 0.1 --alpha 0.0005 --iterations 5000 \
+    --shaped-reward 1 --shaped-reward-final 0 --shaped-reward-steps 500000 --random-agent-positions --test-eps 0.05 --warmup-steps 5000 --n-envs 32 --chunk-steps 500 --eps-type linear --eps-steps 1000000 --eps-decay 0.75 --gpu
+```
+
+Models go to `models/overcooked_single[_vdn]_dqn_jax/<layout>[_view<K>]/<N>-agents/{<seed>/<timestamp>,best}/<recipe-<i>|all-recipes>_single_model.model`
+and performances to `data/performances/overcooked/train_performances[_vdn]_jax.yaml` (`<layout>[_view<K>]` -> `<N>-agents` ->
+`<recipe-<i>|all-recipes>`).
+
 ## Running on a Slurm cluster
 
 The TOML-configured DQN launchers share one Slurm wrapper, `scripts/run_train_dqn_slurm_conda.sh`:
@@ -440,8 +483,12 @@ bash scripts/slurm_train_launcher.sh pursuit legible jax
 After training, `scripts/run_test_lb_legible_collaboration.py` and `scripts/run_test_pursuit_legible_collaboration.py`
 evaluate teams that mix optimal and legible agents with theory-of-mind teammates (`tests/test_{lb,pursuit}_legible_collaboration.py`,
 whose shared code is in `src/utilities/tests/legible_collaboration.py`). Their wrappers
-`scripts/run_test_{lb,pursuit}_legible_collaboration_slurm.sh` split the runs into chained Slurm jobs of `-j` tests on the
-cluster hosts and run them all locally elsewhere. `scripts/run_test_lb_single_dqn.py --test-mode {full|single_food}`
+`scripts/run_test_{lb,pursuit}_legible_collaboration_slurm.sh` split the runs into chained Slurm jobs on the
+cluster hosts and run them all locally elsewhere. The LB one takes a single argument, the path of a TOML file (default
+`scripts/test_configs/lb_legible_collaboration_default.toml`) with a `[TEST]` table (`N_TESTS`, `MODE`, `START_RUN`,
+`TESTS_PER_JOB`) and an `[ENV]` table (`FIELD_LEN`, `MAX_FOODS`, `SPAWN_FOODS`); copy it per team mode or field, e.g.
+`bash scripts/run_test_lb_legible_collaboration_slurm.sh scripts/test_configs/my_mode0.toml`. The Pursuit one takes
+`-j` tests per job and other getopt flags. `scripts/run_test_lb_single_dqn.py --test-mode {full|single_food}`
 (Slurm wrapper `scripts/run_test_lb_single_dqn_slurm.sh`) evaluates the optimal LB-Foraging models, or the legible ones with
 `--legible` (results named `test_lb_foraging_legible_*`). Use `--help` for the
 available test modes and options.

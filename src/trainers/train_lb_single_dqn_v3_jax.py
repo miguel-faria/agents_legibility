@@ -8,8 +8,8 @@ as the best model when it beats the recorded success rate.
 The training loop is the vectorised one of train_lb_single_dqn_v2_jax.py (see lb_jax_common.py): `--n-envs` pure-JAX environments
 stepped with `vmap`, `--chunk-steps` steps per jitted `lax.scan` call.
 
-Model paths and model/checkpoint names (all_foods_single_model) are the same as train_lb_single_dqn_v3.py, so models from both
-trainers are interchangeable (with the default `--obs-layout legacy`). The best success rates are recorded in a JAX-only performance
+Model/checkpoint names (all_foods_single_model) are the same as train_lb_single_dqn_v3.py, but the models go to the JAX directory
+models/lb_coop[_mixed]_single[_vdn]_dqn[_fixed-obs]_jax/ (as train_lb_single_dqn_v2_jax.py), apart from the NumPy ones. The best success rates are recorded in a JAX-only performance
 file, train_performances[_vdn]_<n>a[_mixed][_fixed-obs]_all_foods_jax.yaml, separate from v3's.
 
 Differences to v3:
@@ -167,7 +167,7 @@ def main():
 	layout_suffix = '' if obs_layout == 'legacy' else '_fixed-obs'
 	log_filename = ('train_lb_coop_single_v3_jax_dqn_%dx%d-field_%d-agents_%d-foods_%d-food-level' % (field_size[0], field_size[1], n_agents, n_foods_spawn,
 	                                                                                                   food_level)) + '_' + start_time
-	model_path = (models_dir / ('lb_coop%s_single%s_dqn%s' % ('_mixed' if not force_coop else '', '_vdn' if use_vdn else '', layout_suffix)) /
+	model_path = (models_dir / ('lb_coop%s_single%s_dqn%s_jax' % ('_mixed' if not force_coop else '', '_vdn' if use_vdn else '', layout_suffix)) /
 	              ('%dx%d-field' % field_size) / ('%d-agents' % n_agents) / ('%d-foods_%d-food-level' % (n_foods_spawn, food_level)))
 	perf_file = (data_dir / 'performances' / 'lb_foraging' /
 	             ('train_performances%s_%sa%s%s_all_foods_jax.yaml' % ('_vdn' if use_vdn else '', str(n_agents), '_mixed' if not force_coop else '', layout_suffix)))

@@ -341,10 +341,10 @@ def eval_legibility(n_runs: int, test_mode: int, logger: logging.Logger, opt_mod
                     player_level: int, player_sight: int, max_foods: int, max_foods_spawn: int, food_locs: List[Tuple], foods_lvl: int, max_steps: int, gamma: float,
                     num_layers: int, act_function: Callable, layer_sizes: List[int], use_cnn: bool, use_dueling: bool, use_ddqn: bool, data_dir: Path,
                     cnn_properties: List = None, run_paralell: bool = False, use_render: bool = False, start_run: int = 0, obs_layout: str = 'legacy',
-                    version: str = 'v2'):
+                    version: str = 'v2', use_jax: bool = False):
 	
-	# Results of the location-agnostic (v3) models go to their own files
-	layout_suffix = ('' if obs_layout == 'legacy' else '_fixed-obs') + ('_v3' if version == 'v3' else '')
+	# Results of the location-agnostic (v3) and of the JAX-trained models go to their own files
+	layout_suffix = ('' if obs_layout == 'legacy' else '_fixed-obs') + ('_v3' if version == 'v3' else '') + ('_jax' if use_jax else '')
 	env = FoodCOOPLBForaging(n_agents, player_level, field_dims, max_foods, player_sight, max_steps, True, foods_lvl, RNG_SEED, food_locs, use_render=use_render,
 	                         use_encoding=True, agent_center=True, grid_observation=use_cnn, obs_layout=obs_layout)
 	cnn_shape = cnn_input_shape(env, use_cnn)
@@ -393,6 +393,9 @@ def main():
 	parser.add_argument('--version', dest='version', type=str, default='v2', choices=['v2', 'v3'],
 						help='Models to evaluate: v2 - one model per food location (train_lb_*_dqn_v2[_jax].py, train_lb_legible_dqn_jax.py); '
 						     'v3 - location-agnostic all_foods models (train_lb_*_dqn_v3[_jax].py), results saved with a "_v3" suffix')
+	parser.add_argument('--jax', dest='use_jax', action='store_true',
+						help='Evaluate the models of the JAX trainers (models/lb_coop_{single,legible}[_vdn]_dqn[_fixed-obs]_jax/), results saved '
+						     'with a "_jax" suffix; the models are played in the NumPy environment, as the NumPy ones')
 	
 	args = parser.parse_args()
 	
@@ -423,7 +426,9 @@ def main():
 	use_vdn = args.use_vdn
 	obs_layout = args.obs_layout
 	version = args.version
-	layout_suffix = '' if obs_layout == 'legacy' else '_fixed-obs'
+	use_jax = args.use_jax
+	# JAX-trained models are kept in their own directories, with a "_jax" suffix after the observation layout one
+	layout_suffix = ('' if obs_layout == 'legacy' else '_fixed-obs') + ('_jax' if use_jax else '')
 	
 	setup_jax(args.fraction, use_gpu)
 	field = field_size_and_sight(field_lengths)
@@ -431,7 +436,8 @@ def main():
 		return
 	field_size, sight = field
 	log_dir, data_dir, models_dir = resolve_dirs(args)
-	log_filename = (('test_lb_coop_legibile_%dx%d-field_mode-%d_%d-foods_%d-food-level' % (field_size[0], field_size[1], mode, n_foods_spawn, food_level)) +
+	log_filename = (('test_lb_coop_legibile%s_%dx%d-field_mode-%d_%d-foods_%d-food-level' % ('_jax' if use_jax else '', field_size[0], field_size[1], mode,
+	                                                                                        n_foods_spawn, food_level)) +
 	                '_' + timestamp())
 	leg_models_dir = models_dir / ('lb_coop_legible%s_dqn%s' % ('_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
 	opt_models_dir = models_dir / ('lb_coop_single%s_dqn%s' % ('_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
@@ -447,7 +453,7 @@ def main():
 	
 	eval_legibility(n_runs, mode, logger, opt_models_dir, leg_models_dir, field_size, n_agents, player_level, sight, n_foods, n_foods_spawn, food_locs, food_level,
 	                steps_episode, gamma, n_layers, relu, layer_sizes, use_cnn, use_dueling_dqn, use_ddqn, data_dir, cnn_properties, use_paralell, use_render, start_run,
-	                obs_layout=obs_layout, version=version)
+	                obs_layout=obs_layout, version=version, use_jax=use_jax)
 	
 	return 0
 
