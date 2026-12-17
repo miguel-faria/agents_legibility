@@ -40,6 +40,8 @@ USE_VDN = True
 VERSION = 'v2'
 # Evaluate the models of the JAX trainers (models/lb_coop_*_dqn_jax/) instead of the NumPy ones
 USE_JAX = False
+# Oracle follower (upper bound): the follower is told the leader's true target instead of inferring it
+ORACLE = False
 
 parser = argparse.ArgumentParser()
 
@@ -66,6 +68,8 @@ parser.add_argument('--obs-layout', dest='obs_layout', type=str, default='legacy
 parser.add_argument('--version', dest='version', type=str, default=VERSION, choices=['v2', 'v3'],
                     help='Models to evaluate: v2 one model per food location, v3 the location-agnostic all_foods models')
 parser.add_argument('--jax', dest='use_jax', action='store_true', help='Evaluate the JAX-trained models (models/lb_coop_*_dqn_jax/)')
+parser.add_argument('--oracle', dest='oracle', action='store_true',
+                    help='Oracle follower (upper bound): told the leader\'s true target instead of inferring it, results with an "_oracle" suffix')
 
 input_args = parser.parse_args()
 field_len = input_args.field_len
@@ -90,7 +94,8 @@ args += ((' --render' if render else '') + (' --paralell' if paralell else '') +
          (' --models-dir %s' % models_dir if models_dir != '' else '') + (' --data-dir %s' % data_dir if data_dir != '' else '') +
          (' --logs-dir %s' % logs_dir if logs_dir != '' else '') +
          (' --obs-layout %s' % input_args.obs_layout if input_args.obs_layout != 'legacy' else '') +
-         (' --version %s' % input_args.version if input_args.version != 'v2' else '') + (' --jax' if input_args.use_jax or USE_JAX else ''))
+         (' --version %s' % input_args.version if input_args.version != 'v2' else '') + (' --jax' if input_args.use_jax or USE_JAX else '') +
+         (' --oracle' if input_args.oracle or ORACLE else ''))
 
 command = shlex.quote(sys.executable) + " " + shlex.quote(str(tests_dir / 'test_lb_legible_collaboration.py')) + args
 if not USE_SHELL:

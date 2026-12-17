@@ -2,6 +2,7 @@
 
 import jax.numpy as jnp
 import jax
+import numpy as np
 
 from dl_algos.dqn import DQNetwork
 from typing import Dict, List, Tuple, Optional
@@ -78,14 +79,18 @@ class Agent(object):
 		return action
 	
 	def sub_acting(self, obs: jnp.ndarray, logger: Optional[Logger], act_try: int, sample: Tuple[jnp.ndarray, int], conf: float, task: str = '') -> int:
-		q_vals = jax.device_get(self._goal_models[task].q_network.apply(self._goal_models[task].online_state.params, obs)[0])
-		sorted_q = jnp.copy(q_vals)
-		sorted_q.sort()
-		n_actions = len(sorted_q)
-		
+		"""
+		Fallback action when the team is stuck: attempt act_try (1, 2, ...) takes the act_try-th best action of the task's model, so
+		successive attempts try every action once, best first (tied Q-values in action order); attempts past the number of actions are
+		random. An act_try below 1 takes the best action.
+		"""
+		q_vals = np.asarray(jax.device_get(self._goal_models[task].q_network.apply(self._goal_models[task].online_state.params, obs)[0]))
+		n_actions = len(q_vals)
+		# Rank of the actions by decreasing Q-value; the stable sort keeps tied actions in action order, so each has its own rank
+		ranking = np.argsort(-q_vals, kind='stable')
+
 		self._rng_key, subkey = jax.random.split(self._rng_key)
 		if act_try > n_actions:
 			return int(jax.random.choice(subkey, n_actions))
-		
-		nth_best = sorted_q[max(-act_try, -n_actions)]
-		return int(jax.random.choice(subkey, jnp.where(q_vals == nth_best)[0]))
+
+		return int(ranking[max(act_try, 1) - 1])

@@ -489,7 +489,7 @@ whose shared code is in `src/utilities/tests/legible_collaboration.py`). Their w
 `scripts/run_test_{lb,pursuit}_legible_collaboration_slurm.sh` split the runs into chained Slurm jobs on the
 cluster hosts and run them all locally elsewhere. The LB one takes a single argument, the path of a TOML file (default
 `scripts/test_configs/lb_legible_collaboration_default.toml`) with a `[TEST]` table (`N_TESTS`, `MODE`, `START_RUN`,
-`TESTS_PER_JOB`, and the optional `JAX = true|false` for the JAX-trained models) and an `[ENV]` table (`FIELD_LEN`, `MAX_FOODS`, `SPAWN_FOODS`); copy it per team mode or field, e.g.
+`TESTS_PER_JOB`, and the optional `JAX = true|false` for the JAX-trained models and `ORACLE = true|false` for the oracle follower) and an `[ENV]` table (`FIELD_LEN`, `MAX_FOODS`, `SPAWN_FOODS`); copy it per team mode or field, e.g.
 `bash scripts/run_test_lb_legible_collaboration_slurm.sh scripts/test_configs/my_mode0.toml`. The Pursuit one takes
 `-j` tests per job and other getopt flags. `scripts/run_test_lb_single_dqn.py --test-mode {full|single_food}`
 (Slurm wrapper `scripts/run_test_lb_single_dqn_slurm.sh`) evaluates the optimal LB-Foraging models, or the legible ones with
@@ -509,6 +509,12 @@ spawned processes, on CPU, each loading its own models and appending to the same
   `--version v3` evaluates the location-agnostic `all_foods` models of the v3 trainers (`VERSION` in the launcher). The
   ToM follower then acts on, and infers the target from, observations built for each candidate food: its own
   observation would reveal the leader's target to a location-agnostic model. Results get a `_v3` suffix (`_v3_jax` with `--jax`).
+- LB-Foraging oracle (upper bound): `--oracle` (`ORACLE` in the launcher, `ORACLE = true` in the Slurm wrapper's TOML) tells the
+  follower the leader's true target instead of letting it infer it. The follower still acts with the goal models of `--mode`
+  (optimal in modes 0 and 2), so `--mode 0 --oracle` is the team without uncertainty about the goal, the reference for how much
+  of the optimal team's gap a legible leader closes, and `--mode 2 --oracle` shows the cost of the legible leader's detours when
+  no inference is needed. `pred_steps` and `pred_errors` are always 0. It combines with `--jax`, `--version v3` and
+  `--obs-layout`; results and logs get an `_oracle` suffix (after the others, e.g. `_jax_oracle`).
 - Pursuit: `--jax` (`USE_JAX` in the launcher) evaluates the models in `models/pursuit_{single,legible}[_vdn]_dqn_jax/` in
   the `PursuitJax` environment, with the ToM samples taken from `goal_obs`. Results get a `_jax` suffix. It needs CNN
   models (`--cnn`), since vector observations change size with the number of preys, and has no renderer (the env state
