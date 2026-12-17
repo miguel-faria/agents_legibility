@@ -142,9 +142,9 @@ def team_models(test_mode: int, optim_models: Dict, leg_models: Dict) -> Tuple[D
 	if test_mode == 0:
 		return optim_models, optim_models, optim_models
 	elif test_mode == 1:
-		return optim_models, leg_models, optim_models
+		return optim_models, leg_models, leg_models
 	elif test_mode == 2:
-		return leg_models, optim_models, leg_models
+		return leg_models, optim_models, optim_models
 	return leg_models, leg_models, leg_models
 
 
