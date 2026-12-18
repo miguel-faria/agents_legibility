@@ -11,6 +11,9 @@ TESTS_PER_JOB = 50         # Runs per chained Slurm job (all the runs of a job a
 GOAL_ACCESS = "leader"     # MAPPO variant: "leader" (baseline), "both" (follower also sees the target), "none" (lower bound) (optional, default "leader")
 LEADER_MODEL = "best"      # Leader models: "best" or a training seed, e.g. "20261205" (its latest run) (optional, default "best")
 FOLLOWER_MODEL = ""        # Follower models: "" for the leader's (self-play), "best" or another seed for cross-play (optional)
+LEGIBLE = false            # true: teams trained with a legible leader, results in "mappo_legible_*.csv" files (optional, default false, needs GOAL_ACCESS "leader")
+FOLLOWER_VARIANT = ""      # Mixed pairs: take the follower from a "baseline", "informed", "blind" or "legible" team, "" for the leader's team; results in
+                           # "*_F<variant>-<model>.csv" files. LEGIBLE = true with "baseline": legible leader, baseline follower (optional, default "")
 SAMPLE_ACTIONS = false     # true: sample the actions instead of taking the greedy ones, results in "*_sampled.csv" files (optional, default false)
 
 # Environment parameters

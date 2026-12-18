@@ -114,7 +114,9 @@ esac
 # run_test_lb_legible_collaboration.py --jax, and the oracle follower, see --oracle).
 # MAPPO schema (--mappo): [TEST] N_TESTS, START_RUN, TESTS_PER_JOB, optional GOAL_ACCESS ("leader", "both" or "none", default "leader"),
 # LEADER_MODEL ("best" or a training seed, default "best"), FOLLOWER_MODEL (same, default the leader's: another seed gives cross-play) and
-# SAMPLE_ACTIONS (boolean, default false: greedy actions).
+# SAMPLE_ACTIONS (boolean, default false: greedy actions), LEGIBLE (boolean, default false: teams with a legible leader, needs
+# GOAL_ACCESS "leader") and FOLLOWER_VARIANT ("baseline", "informed", "blind" or "legible": mixed pairs, the follower comes from a team of
+# that variant; default "": the leader's team).
 # Both: [ENV] FIELD_LEN, MAX_FOODS, SPAWN_FOODS.
 read_config() {
   python - "$1" "$2" <<'EOF'
@@ -126,7 +128,8 @@ path, mappo = sys.argv[1], sys.argv[2] == '1'
 if mappo:
 	KEYS = {'TEST': {'N_TESTS': 'max_tests', 'START_RUN': 'start_run', 'TESTS_PER_JOB': 'tests_job'},
 	        'ENV': {'FIELD_LEN': 'field_len', 'MAX_FOODS': 'max_foods', 'SPAWN_FOODS': 'max_spawn_foods'}}
-	OPTIONAL = {'TEST': {'GOAL_ACCESS': 'leader', 'LEADER_MODEL': 'best', 'FOLLOWER_MODEL': '', 'SAMPLE_ACTIONS': False}}
+	OPTIONAL = {'TEST': {'GOAL_ACCESS': 'leader', 'LEADER_MODEL': 'best', 'FOLLOWER_MODEL': '', 'SAMPLE_ACTIONS': False, 'LEGIBLE': False,
+	                     'FOLLOWER_VARIANT': ''}}
 else:
 	KEYS = {'TEST': {'N_TESTS': 'max_tests', 'MODE': 'test_mode', 'START_RUN': 'start_run', 'TESTS_PER_JOB': 'tests_job'},
 	        'ENV': {'FIELD_LEN': 'field_len', 'MAX_FOODS': 'max_foods', 'SPAWN_FOODS': 'max_spawn_foods'}}
@@ -147,7 +150,7 @@ for section, keys in KEYS.items():
 		continue
 	optional = OPTIONAL.get(section, {})
 	errors += ['unknown key %s in [%s]%s' % (key, section, ' (MAPPO tests take another schema: is --mappo missing or not needed?)' if key in
-	           ('MODE', 'JAX', 'ORACLE', 'GOAL_ACCESS', 'LEADER_MODEL', 'FOLLOWER_MODEL', 'SAMPLE_ACTIONS') else '')
+	           ('MODE', 'JAX', 'ORACLE', 'GOAL_ACCESS', 'LEADER_MODEL', 'FOLLOWER_MODEL', 'SAMPLE_ACTIONS', 'LEGIBLE', 'FOLLOWER_VARIANT') else '')
 	           for key in table if key not in keys and key not in optional]
 	for key, default in optional.items():
 		value = table.get(key, default)
@@ -174,6 +177,12 @@ if {'SPAWN_FOODS', 'MAX_FOODS'} <= values.keys() and values['SPAWN_FOODS'] > val
 if mappo:
 	if options.get('GOAL_ACCESS', 'leader') not in ('leader', 'both', 'none'):
 		errors.append('GOAL_ACCESS must be "leader", "both" or "none"')
+	if options.get('LEGIBLE') and options.get('GOAL_ACCESS') != 'leader':
+		errors.append('LEGIBLE needs GOAL_ACCESS "leader"')
+	if options.get('FOLLOWER_VARIANT', '') not in ('', 'baseline', 'informed', 'blind', 'legible'):
+		errors.append('FOLLOWER_VARIANT must be "", "baseline", "informed", "blind" or "legible"')
+	if options.get('FOLLOWER_VARIANT') == 'informed' and options.get('GOAL_ACCESS') == 'none':
+		errors.append('FOLLOWER_VARIANT "informed" cannot be paired with GOAL_ACCESS "none"')
 	for key in ('LEADER_MODEL', 'FOLLOWER_MODEL'):
 		if key in options and options[key] not in ('', 'best') and not re.fullmatch(r'[0-9]+', options[key]):
 			errors.append('%s must be "best" or a training seed' % key)
@@ -190,6 +199,8 @@ if mappo:
 	print('goal_access=%s' % options['GOAL_ACCESS'])
 	print('leader_model=%s' % options['LEADER_MODEL'])
 	print('follower_model=%s' % follower)
+	print('follower_variant=%s' % options['FOLLOWER_VARIANT'])
+	print('legible_flag=%s' % ("' --legible'" if options['LEGIBLE'] else "''"))
 	print('sample_flag=%s' % ("' --sample-actions'" if options['SAMPLE_ACTIONS'] else "''"))
 else:
 	print('jax_flag=%s' % ("' --jax'" if options['JAX'] else "''"))
@@ -202,9 +213,9 @@ eval "$assignments"
 
 # Test command (without the run range and directories) and the tag naming its sbatch scripts and jobs
 if [ "$mappo" = 1 ]; then
-  test_cmd="python ${script_path}/run_test_lb_mappo_collaboration.py --goal-access ${goal_access} --leader-model ${leader_model} --follower-model ${follower_model} --field-len ${field_len} --max-foods ${max_foods} --spawn-foods ${max_spawn_foods}${sample_flag}"
-  tag="mappo_${goal_access}_L${leader_model}_F${follower_model}${sample_flag:+_sampled}"
-  echo "Configuration $config: MAPPO pairs ($goal_access), leader $leader_model, follower $follower_model, $max_tests tests from run $start_run, $tests_job tests per job, field $field_len, $max_foods foods, $max_spawn_foods spawned${sample_flag:+, sampled actions}"
+  test_cmd="python ${script_path}/run_test_lb_mappo_collaboration.py --goal-access ${goal_access} --leader-model ${leader_model} --follower-model ${follower_model} --field-len ${field_len} --max-foods ${max_foods} --spawn-foods ${max_spawn_foods}${legible_flag}${follower_variant:+ --follower-variant ${follower_variant}}${sample_flag}"
+  tag="mappo_${goal_access}${legible_flag:+_legible}_L${leader_model}_F${follower_variant:+${follower_variant}-}${follower_model}${sample_flag:+_sampled}"
+  echo "Configuration $config: MAPPO pairs ($goal_access${legible_flag:+, legible leader}), leader $leader_model, follower ${follower_variant:+$follower_variant }$follower_model, $max_tests tests from run $start_run, $tests_job tests per job, field $field_len, $max_foods foods, $max_spawn_foods spawned${sample_flag:+, sampled actions}"
 else
   test_cmd="python ${script_path}/run_test_lb_legible_collaboration.py --mode ${test_mode} --field-len ${field_len} --max-foods ${max_foods} --spawn-foods ${max_spawn_foods}${jax_flag}${oracle_flag}"
   tag="${test_mode}${jax_flag:+_jax}${oracle_flag:+_oracle}"

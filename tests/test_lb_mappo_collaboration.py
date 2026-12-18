@@ -10,12 +10,15 @@ steps) by the MAPPO leader (agent 0) and follower (agent 1):
 	- the target sequence is the DQN test's: the starting target, then the spawned foods in the order the DQN test would draw them
 	  (the next target is the first food of that order still on the field);
 	- the run succeeds after foods spawned - 1 targets (the DQN test stops with one food left) and fails at the step limit;
-	- the follower never sees the target (unless the models are the 'both' variant), the GRUs start from zero, actions are greedy
+	- the follower never sees the target (unless its models are the 'both' variant), the GRUs start from zero, actions are greedy
 	  (--sample-actions samples them); there is no deadlock handling (the MAPPO agents act on their own).
 
 Team: --leader-model and --follower-model select each agent's models ('best' or a training seed, whose latest run is used); a
-different follower seed gives cross-play. Results go to data/performances/lb_foraging/mappo[_informed|_blind]_field_<F>-<F>_foods-<n>_
-agents-<N>[_fixed-obs]_L<leader>_F<follower>[_sampled].csv, one row per run: steps, success, targets picked, wrong foods picked, steps
+different follower seed gives cross-play. --legible plays the teams trained with a legible leader (train_lb_mappo_jax.py --legible).
+--follower-variant takes the follower from a team of another variant (mixed pair), e.g. --legible --follower-variant baseline plays a
+legible leader with a follower trained with a baseline leader; each agent sees the target only if it did in its own training.
+Results go to data/performances/lb_foraging/mappo[_informed|_blind|_legible]_field_<F>-<F>_foods-<n>_
+agents-<N>[_fixed-obs]_L<leader>_F[<follower variant>-]<follower>[_sampled].csv (the variant only for mixed pairs), one row per run: steps, success, targets picked, wrong foods picked, steps
 per target, and the follower's mean distance to the current target and to the leader (shadowing diagnostic).
 """
 
@@ -29,7 +32,7 @@ import yaml
 from dl_envs.lb_foraging.lb_foraging_coop import FoodCOOPLBForaging
 from dl_envs.lb_foraging_jax import LBForagingJax
 from trainers.lb_jax_mappo_common import GOAL_ACCESS, ROLES, MAPPONetworks, SequentialObjectivesEnv, SeqState, load_model_config, load_models
-from trainers.train_lb_mappo_jax import model_dir_name
+from trainers.train_lb_mappo_jax import LEGIBLE, VARIANT_SUFFIX, model_dir_name
 from utilities.tests.legible_collaboration import (RNG_SEED, field_size_and_sight, make_test_logger, resolve_dirs, setup_jax, timestamp,
                                                    write_results_file, append_results_file)
 from pathlib import Path
@@ -42,6 +45,8 @@ FOLLOWER_ID = 1
 RESULT_COLUMNS = {'num_steps': 'n_steps', 'success': 'success', 'num_caught_foods': 'caught_foods', 'num_wrong_foods': 'wrong_foods',
                   'food_steps': 'steps_food', 'follower_target_dist': 'follower_target_dist', 'follower_leader_dist': 'follower_leader_dist'}
 NOT_SPAWNED = 1 << 20
+# --follower-variant -> variant of the models (goal access, or LEGIBLE), as in VARIANT_SUFFIX
+FOLLOWER_VARIANTS = {'baseline': 'leader', 'informed': 'both', 'blind': 'none', 'legible': LEGIBLE}
 
 
 #####################
@@ -116,11 +121,11 @@ def model_run_dir(config_dir: Path, model: str) -> Path:
 	return runs[-1]
 
 
-NETWORK_KEYS = ('n_layers', 'layer_sizes', 'critic_n_layers', 'critic_layer_sizes', 'cnn', 'cnn_properties', 'obs_layout', 'goal_access', 'n_actions')
+NETWORK_KEYS = ('n_layers', 'layer_sizes', 'critic_n_layers', 'critic_layer_sizes', 'cnn', 'cnn_properties', 'obs_layout', 'n_actions')
 
 
-def load_team(leader_dir: Path, follower_dir: Path, sample_obs) -> Tuple[MAPPONetworks, Dict, Dict]:
-	"""Networks and parameters of a team: the leader's models from leader_dir, the follower's from follower_dir."""
+def load_team(leader_dir: Path, follower_dir: Path, sample_obs) -> Tuple[MAPPONetworks, Dict, Dict[str, Dict]]:
+	"""Networks, parameters and configuration of each role of a team: the leader's from leader_dir, the follower's from follower_dir."""
 	leader_config, follower_config = load_model_config(leader_dir), load_model_config(follower_dir)
 	different = [key for key in NETWORK_KEYS if leader_config.get(key) != follower_config.get(key)]
 	if different:
@@ -132,19 +137,32 @@ def load_team(leader_dir: Path, follower_dir: Path, sample_obs) -> Tuple[MAPPONe
 	params = {'leader': load_models(leader_dir, template, roles=('leader',))['leader'],
 	          'follower': load_models(follower_dir, template, roles=('follower',))['follower'],
 	          'critic': template['critic']}
-	return nets, params, leader_config
+	return nets, params, {'leader': leader_config, 'follower': follower_config}
 
 
-def check_config(config: Dict, field_size: Tuple[int, int], n_agents: int, n_spawn: int, food_level: int, obs_layout: str, goal_access: str,
+def variant_goal_access(variant: str) -> str:
+	"""Goal access a variant was trained with (a legible leader's team has the baseline's)."""
+	return 'leader' if variant == LEGIBLE else variant
+
+
+def pair_goal_access(leader_variant: str, follower_variant: str) -> str:
+	"""Goal access that shows each agent what its own variant saw in training."""
+	leader_sees, follower_sees = variant_goal_access(leader_variant) != 'none', variant_goal_access(follower_variant) == 'both'
+	if follower_sees and not leader_sees:
+		raise ValueError('An informed follower cannot be paired with a blind leader')
+	return 'both' if follower_sees else 'leader' if leader_sees else 'none'
+
+
+def check_config(role: str, config: Dict, field_size: Tuple[int, int], n_agents: int, n_spawn: int, food_level: int, obs_layout: str, goal_access: str,
                  logger: logging.Logger) -> None:
 	"""Errors when the models cannot play this test, warnings for settings that differ from training but are allowed."""
 	expected = {'field_size': list(field_size), 'n_agents': n_agents, 'food_level': food_level, 'obs_layout': obs_layout, 'goal_access': goal_access}
 	wrong = ['%s (model %s, test %s)' % (key, config.get(key), value) for key, value in expected.items() if config.get(key) != value]
 	if wrong:
-		raise ValueError('The MAPPO models were trained for a different setting: ' + ', '.join(wrong))
+		raise ValueError('The MAPPO %s models were trained for a different setting: %s' % (role, ', '.join(wrong)))
 	if config.get('n_foods_spawn') != n_spawn or config.get('n_objectives') != n_spawn - 1:
-		logger.warning('Models trained with %s foods spawned and %s objectives per episode, tested with %d and %d'
-		               % (config.get('n_foods_spawn'), config.get('n_objectives'), n_spawn, n_spawn - 1))
+		logger.warning('%s models trained with %s foods spawned and %s objectives per episode, tested with %d and %d'
+		               % (role.capitalize(), config.get('n_foods_spawn'), config.get('n_objectives'), n_spawn, n_spawn - 1))
 
 
 ##################
@@ -215,24 +233,30 @@ def summarize_run(records: Dict[str, np.ndarray], idx: int) -> Dict:
 	        'follower_leader_dist': float(records['leader_dist'][:n_steps, idx].mean())}
 
 
-def results_name(goal_access: str, field_size: Tuple[int, int], n_spawn: int, n_agents: int, obs_layout: str, leader_model: str,
-                 follower_model: str, greedy: bool) -> str:
-	variant = {'leader': '', 'both': '_informed', 'none': '_blind'}[goal_access]
-	return ('mappo%s_field_%d-%d_foods-%d_agents-%d%s_L%s_F%s%s' % (variant, field_size[0], field_size[1], n_spawn, n_agents,
+def results_name(variant: str, field_size: Tuple[int, int], n_spawn: int, n_agents: int, obs_layout: str, leader_model: str,
+                 follower_model: str, greedy: bool, follower_variant: Optional[str] = None) -> str:
+	"""
+	variant, follower_variant: the goal access of the leader's and follower's models, or LEGIBLE (follower_variant None: the leader's).
+	"""
+	if follower_variant is not None and follower_variant != variant:
+		follower_model = {value: name for name, value in FOLLOWER_VARIANTS.items()}[follower_variant] + '-' + follower_model
+	return ('mappo%s_field_%d-%d_foods-%d_agents-%d%s_L%s_F%s%s' % (VARIANT_SUFFIX[variant], field_size[0], field_size[1], n_spawn, n_agents,
 	                                                              '' if obs_layout == 'legacy' else '_fixed-obs', leader_model, follower_model,
 	                                                              '' if greedy else '_sampled'))
 
 
 def eval_mappo(runs: List[int], logger: logging.Logger, leader_dir: Path, follower_dir: Path, n_agents: int, player_level: int, field_size: Tuple[int, int],
-               sight: int, max_foods: int, n_spawn: int, food_locs: List[Tuple], food_level: int, max_steps: int, obs_layout: str, goal_access: str,
-               greedy: bool = True, rng_seed: int = RNG_SEED) -> Dict[int, Dict]:
+               sight: int, max_foods: int, n_spawn: int, food_locs: List[Tuple], food_level: int, max_steps: int, obs_layout: str, leader_variant: str,
+               follower_variant: str, greedy: bool = True, rng_seed: int = RNG_SEED) -> Dict[int, Dict]:
 	"""Results of the given runs, keyed by run number."""
+	goal_access = pair_goal_access(leader_variant, follower_variant)
 	jax_env = LBForagingJax(n_agents, player_level, field_size, food_locs, sight, max_steps, True, food_level,
 	                        grid_observation=bool(load_model_config(leader_dir)['cnn']), obs_layout=obs_layout)
 	seq_env = SequentialObjectivesEnv(jax_env, max(n_spawn - 1, 1), goal_access)
 	sample_obs, _ = seq_env.reset(jax.random.PRNGKey(0), n_spawn)
-	nets, params, config = load_team(leader_dir, follower_dir, sample_obs)
-	check_config(config, field_size, n_agents, n_spawn, food_level, obs_layout, goal_access, logger)
+	nets, params, configs = load_team(leader_dir, follower_dir, sample_obs)
+	for role, variant in (('leader', leader_variant), ('follower', follower_variant)):
+		check_config(role, configs[role], field_size, n_agents, n_spawn, food_level, obs_layout, variant_goal_access(variant), logger)
 	states, priorities = build_runs(runs, jax_env, food_locs, n_agents=n_agents, player_level=player_level, field_size=field_size, max_foods=max_foods,
 	                                sight=sight, max_steps=max_steps, foods_lvl=food_level, n_spawn=n_spawn)
 	states = SeqState(env=states, objectives_done=jnp.zeros(len(runs), jnp.int32))
@@ -247,6 +271,10 @@ def main(argv: Optional[List[str]] = None):
 	parser.add_argument('--start-run', dest='start_run', type=int, default=0, help='First run (0 writes a new results file, later runs append to it)')
 	parser.add_argument('--goal-access', dest='goal_access', type=str, default='leader', choices=GOAL_ACCESS,
 	                    help='MAPPO variant: leader (baseline), both (follower also sees the target), none (no actor sees it)')
+	parser.add_argument('--legible', dest='legible', action='store_true', help='Teams trained with a legible leader (needs --goal-access leader)')
+	parser.add_argument('--follower-variant', dest='follower_variant', type=str, default='', choices=['', *FOLLOWER_VARIANTS],
+	                    help='Take the follower from a team of this variant (default: the same as the leader\'s team): baseline (--goal-access '
+	                         'leader), informed (both), blind (none) or legible (--legible)')
 	parser.add_argument('--leader-model', dest='leader_model', type=str, default='best', help='Leader models: best, or a training seed (its latest run)')
 	parser.add_argument('--follower-model', dest='follower_model', type=str, default='',
 	                    help='Follower models: best or a training seed (default: the leader\'s; another seed gives cross-play)')
@@ -273,6 +301,14 @@ def main(argv: Optional[List[str]] = None):
 			parser.error('%s must be best or a training seed, got %s' % (name, value))
 	if not 0 <= args.start_run < args.nruns:
 		parser.error('--start-run must be at least 0 and smaller than --runs')
+	if args.legible and args.goal_access != 'leader':
+		parser.error('--legible needs --goal-access leader')
+	variant = LEGIBLE if args.legible else args.goal_access
+	follower_variant = FOLLOWER_VARIANTS[args.follower_variant] if args.follower_variant else variant
+	try:
+		pair_goal_access(variant, follower_variant)
+	except ValueError as error:
+		parser.error(str(error))
 	if args.n_agents != 2:
 		parser.error('The evaluation plays a leader and one follower: --n-agents must be 2')
 
@@ -289,19 +325,21 @@ def main(argv: Optional[List[str]] = None):
 		parser.error('--n-food is %d but the %dx%d layout has %d food locations' % (args.n_foods, *field_size, len(food_locs)))
 
 	greedy = not args.sample_actions
-	name = results_name(args.goal_access, field_size, args.n_foods_spawn, args.n_agents, args.obs_layout, args.leader_model, follower_model, greedy)
+	name = results_name(variant, field_size, args.n_foods_spawn, args.n_agents, args.obs_layout, args.leader_model, follower_model, greedy,
+	                    follower_variant)
 	logger = make_test_logger('lb_mappo_collaboration', log_dir / ('test_lb_coop_' + name + '_' + timestamp() + '.log'))
-	config_dir = (models_dir / model_dir_name(not args.no_force_coop, args.goal_access, args.obs_layout) / ('%dx%d-field' % field_size) /
-	              ('%d-agents' % args.n_agents) / ('%d-foods_%d-food-level' % (args.n_foods_spawn, args.food_level)))
+	config_path = Path('%dx%d-field' % field_size) / ('%d-agents' % args.n_agents) / ('%d-foods_%d-food-level' % (args.n_foods_spawn, args.food_level))
+	leader_config_dir, follower_config_dir = (models_dir / model_dir_name(not args.no_force_coop, role_variant, args.obs_layout) / config_path
+	                                          for role_variant in (variant, follower_variant))
 	try:
-		leader_dir, follower_dir = model_run_dir(config_dir, args.leader_model), model_run_dir(config_dir, follower_model)
+		leader_dir, follower_dir = model_run_dir(leader_config_dir, args.leader_model), model_run_dir(follower_config_dir, follower_model)
 		for role, run_dir in (('leader', leader_dir), ('follower', follower_dir)):
 			if not (run_dir / ('mappo_%s.model' % role)).is_file():
 				raise FileNotFoundError('MAPPO %s model not found in %s' % (role, run_dir))
 		logger.info('Leader models: %s, follower models: %s' % (leader_dir, follower_dir))
 		runs = list(range(args.start_run, args.nruns))
 		results = eval_mappo(runs, logger, leader_dir, follower_dir, args.n_agents, args.player_level, field_size, sight, args.n_foods, args.n_foods_spawn,
-		                     food_locs, args.food_level, args.max_steps, args.obs_layout, args.goal_access, greedy)
+		                     food_locs, args.food_level, args.max_steps, args.obs_layout, variant, follower_variant, greedy)
 	except (FileNotFoundError, ValueError) as error:
 		logger.error(str(error))
 		print(error)

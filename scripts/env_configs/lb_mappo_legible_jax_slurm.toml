@@ -1,0 +1,68 @@
+# Training of the MAPPO team with a legible leader for LB-Foraging on the cluster
+# (scripts/run_train_lb_mappo_legible_jax.py -> src/trainers/train_lb_mappo_jax.py --legible):
+#   bash scripts/slurm_train_launcher.sh --env lb_foraging --agent legible --algo mappo --jax
+# The leader is trained on a legibility reward with its own critic; the goal-free recurrent follower is trained along with it on the task
+# reward. Needs the best REFERENCE leader for every number of foods in LIMITS: for "both", train lb_mappo_jax_slurm.toml with
+# GOAL_ACCESS = "both" first. Other settings as lb_mappo_jax_slurm.toml (checked by tests/test_lb_mappo_jax.py).
+
+[MAPPO]
+N_AGENTS = 2
+ARCHITECTURE = "v3"            # actor layers (and CNN layers with USE_CNN) from data/configs/q_network_architectures.yaml
+CRITIC_ARCHITECTURE = ""       # "" -> same as ARCHITECTURE (same CNN layers required with USE_CNN)
+GOAL_ACCESS = "leader"         # the only option of a legible leader
+GRU_SIZE = 128
+LEADER_GRU = false             # feed-forward goal-conditioned leader
+FOLLOWER_GRU = true            # the follower must infer the target from the leader's behaviour over time
+USE_CNN = true                 # grid observations, as the DQN models
+GAMMA = 0.99
+GAE_LAMBDA = 0.95
+CLIP_EPS = 0.2
+VF_COEF = 0.5
+ENT_COEF = 0.01                # annealed linearly to ENT_COEF_FINAL over training
+ENT_COEF_FINAL = 0.0
+MAX_GRAD_NORM = 0.5
+EPOCHS = 5
+MINIBATCHES = 4                # each minibatch holds N_ENVS / MINIBATCHES whole environment sequences
+VALUE_NORM = true
+
+[LEGIBILITY]
+LEG_REWARD = "simple"          # p = P(target | leader's action): "simple" (p), "reward" (p x task reward) or "info" (p + task reward)
+BETA = 1.0                     # p = softmax over the foods on the field of BETA * log pi(action | target) / TEMP, pi the reference leader:
+TEMP = 1.0                     # 1 and 1 give the posterior of an observer who knows pi; a higher TEMP rewards small differences less sharply
+REFERENCE = "both"             # whose best leader is pi: "both" (GOAL_ACCESS = "both" team, no reason to signal) or "leader" (the baseline's)
+
+[TRAIN]
+TOTAL_STEPS = 20000000         # environment steps per number of foods spawned (rounded up to whole updates of N_ENVS x ROLLOUT_STEPS)
+ONLINE_LR = 0.0005
+ANNEAL_LR = false
+OBJECTIVES = 0                 # 0 -> foods spawned - 1
+TEST_SAMPLE = false            # greedy test actions
+EVAL_EVERY = 25                # test every this many chunks (0: only at the end)
+USE_GPU = true
+USE_TENSORBOARD = true
+RESTART = false
+CHECKPOINT_DIR = ""            # with RESTART: directory with mappo.checkpoint, relative to the configuration's model directory or absolute
+DEBUG = false
+PRECOMP_FRAC = 0.5
+SEEDS = [20261205, 20261206, 20261207, 20261208, 20261209, 20261210, 20261211, 20261212, 20261213, 20261214]
+USE_SHELL = false
+DATA_DIR = ""
+TRACKER_DIR = ""
+LOGS_DIR = ""
+MODELS_DIR = ""
+TRAIN_THRESH = 1.1             # above 1: every seed is trained even if a recorded success rate exists
+
+[JAX]
+N_ENVS = 64
+ROLLOUT_STEPS = 128            # also the BPTT length of the recurrent follower
+UPDATES_PER_CHUNK = 10
+
+[ENV]
+N_FOODS = 8
+FIELD_LEN = 8
+EPISODE_STEPS = 400
+PLAYER_LEVEL = 1
+FOOD_LVL = 2
+LIMITS = [6, 6]                # foods spawned, as SPAWN_FOODS of the legible-collaboration tests
+NO_FORCE_COOP = false
+OBS_LAYOUT = "legacy"          # same layout as the DQN models the MAPPO pairs are compared with

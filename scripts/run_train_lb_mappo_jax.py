@@ -56,7 +56,8 @@ def load_config(path):
 	return check_config(load_toml_config(path, CONFIG_SCHEMA, CHOICES))
 
 
-def build_command(config, n_foods_spawn):
+def mappo_args(config, n_foods_spawn):
+	"""Trainer flags, shared with run_train_lb_mappo_legible_jax.py."""
 	args = (" --nagents %d --architecture %s --goal-access %s --gru-size %d --gamma %f --gae-lambda %f --alpha %f --clip-eps %f --vf-coef %f "
 			"--ent-coef %f --ent-coef-final %f --max-grad-norm %f --epochs %d --minibatches %d --total-steps %d --n-envs %d --rollout-steps %d "
 			"--updates-per-chunk %d --objectives %d --eval-every %d --obs-layout %s --player-level %d --field-size %d --n-food %d --food-level %d "
@@ -78,7 +79,11 @@ def build_command(config, n_foods_spawn):
 			 (" --tracker-dir %s" % shlex.quote(config.TRACKER_DIR) if config.TRACKER_DIR else "") +
 			 (" --train-performance %f" % config.TRAIN_THRESH if config.TRAIN_THRESH is not None else "") +
 			 (" --no-force-coop" if config.NO_FORCE_COOP else ""))
-	return trainer_command(TRAINERS_DIR / TRAINER, args, config)
+	return args
+
+
+def build_command(config, n_foods_spawn):
+	return trainer_command(TRAINERS_DIR / TRAINER, mappo_args(config, n_foods_spawn), config)
 
 
 def main():

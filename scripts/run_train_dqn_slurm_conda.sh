@@ -15,14 +15,15 @@
 #                                                  [--jax] [--toml <toml>]
 #   --env    environment (required)
 #   --agent  kind of agent: optimal (task reward) or legible (legibility reward); required with --algo dqn, optional with
-#            --algo mappo, which only has optimal agents (task reward only)
+#            --algo mappo (default optimal: the end-to-end baseline; legible: team with a legible leader)
 #   --algo   training algorithm: dqn (default) or mappo
 #   --jax    use the vectorised JAX versions of the environments and trainers (required by mappo and by pursuit)
 #   --toml   launcher configuration; without it, the default configuration of this host below is used (LB-Foraging optimal
 #            has no default on the cluster hosts: pass one of env_configs/lb_vdn_single_dqn[_jax]_slurm_s{8,10,15,20}.toml)
 # Options also take the --option=value form.
 #   --env lb_foraging --algo dqn [--jax] -> run_train_lb_vdn_{single,legible}_dqn[_jax].py
-#   --env lb_foraging --algo mappo --jax -> run_train_lb_mappo_jax.py (end-to-end MAPPO baseline)
+#   --env lb_foraging --algo mappo --jax -> run_train_lb_mappo_jax.py (end-to-end MAPPO baseline), with --agent legible
+#                                           run_train_lb_mappo_legible_jax.py (needs its reference leader trained first)
 #   --env pursuit --algo dqn --jax       -> run_train_pursuit_{single,legible}_vdn_dqn_jax.py (the NumPy Pursuit trainers have
 #                                           their own wrappers: run_train_pursuit_{single,legible}_vdn_slurm_conda.sh)
 
@@ -101,6 +102,7 @@ case "$env_name:$agent_type:$algo:$variant" in
   lb_foraging:optimal:dqn:jax) launcher=run_train_lb_vdn_single_dqn_jax.py; cluster_config=; local_config=lb_vdn_single_dqn_jax.toml ;;
   lb_foraging:legible:dqn:jax) launcher=run_train_lb_vdn_legible_dqn_jax.py; cluster_config=lb_vdn_legible_dqn_jax_slurm.toml; local_config=lb_vdn_legible_dqn_jax_local.toml ;;
   lb_foraging:optimal:mappo:jax) launcher=run_train_lb_mappo_jax.py; cluster_config=lb_mappo_jax_slurm.toml; local_config=lb_mappo_jax_local.toml ;;
+  lb_foraging:legible:mappo:jax) launcher=run_train_lb_mappo_legible_jax.py; cluster_config=lb_mappo_legible_jax_slurm.toml; local_config=lb_mappo_legible_jax_local.toml ;;
   pursuit:optimal:dqn:jax) launcher=run_train_pursuit_single_vdn_dqn_jax.py; cluster_config=pursuit_vdn_single_dqn_jax_slurm.toml; local_config=pursuit_vdn_single_dqn_jax_local.toml ;;
   pursuit:legible:dqn:jax) launcher=run_train_pursuit_legible_vdn_dqn_jax.py; cluster_config=pursuit_vdn_legible_dqn_jax_slurm.toml; local_config=pursuit_vdn_legible_dqn_jax_local.toml ;;
   *:*:mappo:numpy)

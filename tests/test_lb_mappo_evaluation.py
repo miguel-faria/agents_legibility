@@ -162,6 +162,50 @@ class EndToEndTests(unittest.TestCase):
 			self.assertLessEqual(int(row['num_steps']), 21)
 			self.assertIn(row['success'], ('True', 'False'))
 
+	def test_legible_teams(self):
+		config_dir = Path('8x8-field') / '2-agents' / '3-foods_2-food-level' / 'best'
+		models = self.tmp / 'models'
+		self.assertEqual(self.evaluate('--runs', '2', '--legible'), 1)
+		shutil.copytree(models / 'lb_coop_mappo_jax_fixed-obs' / config_dir, models / 'lb_coop_mappo_legible_jax_fixed-obs' / config_dir)
+		self.assertEqual(self.evaluate('--runs', '2', '--legible'), 0)
+		self.assertEqual(len(self.read_results('mappo_legible_field_8-8_foods-3_agents-2_fixed-obs_Lbest_Fbest')), 2)
+		with self.assertRaises(SystemExit):
+			self.evaluate('--runs', '2', '--legible', '--goal-access', 'both')
+
+	def test_mixed_pairs(self):
+		config_dir = Path('8x8-field') / '2-agents' / '3-foods_2-food-level'
+		models = self.tmp / 'mixed_models'
+		baseline = self.tmp / 'models' / 'lb_coop_mappo_jax_fixed-obs' / config_dir
+		mixed = lambda *extra: self.evaluate('--runs', '3', '--models-dir', str(models), *extra)
+		# Seed 11's team as the baseline, seed 12's as the legible one: the mixed pair must play as the cross-play of the two seeds
+		for name, seed in (('lb_coop_mappo_jax_fixed-obs', '11'), ('lb_coop_mappo_legible_jax_fixed-obs', '12')):
+			shutil.copytree(evaluation.model_run_dir(baseline, seed), models / name / config_dir / 'best')
+		results = 'mappo%s_field_8-8_foods-3_agents-2_fixed-obs_L%s_F%s'
+		for flags, name, leader, follower in ((('--legible', '--follower-variant', 'baseline'), results % ('_legible', 'best', 'baseline-best'), '12', '11'),
+		                                      (('--follower-variant', 'legible'), results % ('', 'best', 'legible-best'), '11', '12')):
+			with self.subTest(flags=flags):
+				self.assertEqual(mixed(*flags), 0)
+				self.assertEqual(self.evaluate('--runs', '3', '--leader-model', leader, '--follower-model', follower), 0)
+				self.assertEqual(self.read_results(name), self.read_results(results % ('', leader, follower)))
+		# Naming the leader's own variant is the ordinary pair; a missing team and a follower trained with another goal access are refused
+		self.assertEqual(mixed('--legible', '--follower-variant', 'legible'), 0)
+		self.assertEqual(len(self.read_results(results % ('_legible', 'best', 'best'))), 3)
+		self.assertEqual(mixed('--legible', '--follower-variant', 'informed'), 1)
+		shutil.copytree(baseline / 'best', models / 'lb_coop_mappo_informed_jax_fixed-obs' / config_dir / 'best')
+		self.assertEqual(mixed('--legible', '--follower-variant', 'informed'), 1)
+		config_file = models / 'lb_coop_mappo_informed_jax_fixed-obs' / config_dir / 'best' / 'mappo_config.yaml'
+		config_file.write_text(config_file.read_text().replace('goal_access: leader', 'goal_access: both'))
+		self.assertEqual(mixed('--legible', '--follower-variant', 'informed'), 0)
+		with self.assertRaises(SystemExit):
+			mixed('--goal-access', 'none', '--follower-variant', 'informed')
+
+	def test_goal_access_of_mixed_pairs(self):
+		legible = evaluation.LEGIBLE
+		for leader, follower, expected in (('leader', 'leader', 'leader'), (legible, 'leader', 'leader'), ('leader', legible, 'leader'), ('both', 'leader', 'leader'),
+		                                   ('both', 'none', 'leader'), (legible, 'both', 'both'), ('both', 'both', 'both'), ('none', legible, 'none')):
+			with self.subTest(leader=leader, follower=follower):
+				self.assertEqual(evaluation.pair_goal_access(leader, follower), expected)
+
 	def test_same_runs_same_results(self):
 		self.evaluate('--runs', '3')
 		first = self.read_results('mappo_field_8-8_foods-3_agents-2_fixed-obs_Lbest_Fbest')
@@ -191,6 +235,11 @@ class LauncherTests(unittest.TestCase):
 			self.assertEqual(args[args.index(flag) + 1], value)
 		self.assertIn('--sample-actions', args)
 		self.assertNotIn('--follower-model', shlex.split(launcher.build_args([])))
+		self.assertNotIn('--legible', args)
+		self.assertNotIn('--follower-variant', args)
+		args = shlex.split(launcher.build_args(['--legible', '--follower-variant', 'baseline']))
+		self.assertIn('--legible', args)
+		self.assertEqual(args[args.index('--follower-variant') + 1], 'baseline')
 
 
 class WrapperTests(unittest.TestCase):
@@ -245,6 +294,38 @@ class WrapperTests(unittest.TestCase):
 		                    ('--tests', '250'), ('--start-run', '0')):
 			self.assertEqual(command[command.index(flag) + 1], value)
 		self.assertNotIn('--mode', command)
+
+	def test_legible_mappo_tests(self):
+		config = self.dir / 'legible.toml'
+		config.write_text(MAPPO_TOML.read_text().replace('LEGIBLE = false', 'LEGIBLE = true'), encoding='utf-8')
+		result = self.run_wrapper('laptop', '--toml', str(config), '--mappo')
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertIn('--legible', self.launched(result)[0])
+		result = self.run_wrapper('artemis', '--toml', str(config), '--mappo')
+		self.assertTrue((self.dir / 'sbatch_job_mappo_leader_legible_Lbest_Fbest_1_0-50.sh').is_file(), result.stderr)
+		config.write_text(config.read_text().replace('GOAL_ACCESS = "leader"', 'GOAL_ACCESS = "both"'), encoding='utf-8')
+		result = self.run_wrapper('laptop', '--toml', str(config), '--mappo')
+		self.assertNotEqual(result.returncode, 0)
+		self.assertIn('LEGIBLE needs GOAL_ACCESS', result.stderr)
+
+	def test_mixed_mappo_tests(self):
+		text = MAPPO_TOML.read_text().replace('LEGIBLE = false', 'LEGIBLE = true')
+		self.assertIn('FOLLOWER_VARIANT = ""', text)
+		config = self.dir / 'mixed.toml'
+		config.write_text(text.replace('FOLLOWER_VARIANT = ""', 'FOLLOWER_VARIANT = "baseline"'), encoding='utf-8')
+		result = self.run_wrapper('laptop', '--toml', str(config), '--mappo')
+		self.assertEqual(result.returncode, 0, result.stderr)
+		(command,) = self.launched(result)
+		self.assertIn('--legible', command)
+		self.assertEqual(command[command.index('--follower-variant') + 1], 'baseline')
+		result = self.run_wrapper('artemis', '--toml', str(config), '--mappo')
+		script = self.dir / 'sbatch_job_mappo_leader_legible_Lbest_Fbaseline-best_1_0-50.sh'
+		self.assertTrue(script.is_file(), result.stderr)
+		self.assertIn('--legible --follower-variant baseline', script.read_text())
+		config.write_text(text.replace('FOLLOWER_VARIANT = ""', 'FOLLOWER_VARIANT = "x;y"'), encoding='utf-8')
+		result = self.run_wrapper('laptop', '--toml', str(config), '--mappo')
+		self.assertNotEqual(result.returncode, 0)
+		self.assertIn('FOLLOWER_VARIANT must be', result.stderr)
 
 	def test_mappo_cross_play_on_the_cluster(self):
 		config = self.dir / 'cross.toml'

@@ -2,7 +2,8 @@
 """
 Tests of the end-to-end MAPPO baseline for LB-Foraging (trainers/lb_jax_mappo_common.py, trainers/train_lb_mappo_jax.py and
 scripts/run_train_lb_mappo_jax.py): goal-free follower observations, consecutive targets, recurrent actors, GAE, value normalisation,
-updates, evaluation, persistence, the trainer end to end and the launcher.
+updates, evaluation, persistence, the trainer end to end and the launcher; and of the legible leader (--legible): target posterior,
+rewards, separate returns of the two roles, reference checks and scripts/run_train_lb_mappo_legible_jax.py.
 
 Run from the repository root with src and the root on PYTHONPATH: python -m unittest tests.test_lb_mappo_jax
 """
@@ -23,9 +24,9 @@ from dl_envs.lb_foraging_jax import LBForagingJax
 from dl_envs.lb_foraging_jax.lb_foraging_jax import Action, REWARD_PICK
 from trainers.lb_jax_mappo_common import (SequentialObjectivesEnv, SeqState, MAPPONetworks, MAPPOConfig, compute_gae, init_value_norm,
                                           update_value_norm, normalize, denormalize, make_optimizer, make_update, make_train_chunk, init_runner,
-                                          make_evaluate, save_models, load_models, save_checkpoint, load_checkpoint)
+                                          make_evaluate, save_models, load_models, save_checkpoint, load_checkpoint, LegibilityReward, LEADER_CRITIC)
 from trainers import train_lb_mappo_jax
-from scripts import run_train_lb_mappo_jax
+from scripts import run_train_lb_mappo_jax, run_train_lb_mappo_legible_jax
 from pathlib import Path
 
 
@@ -293,6 +294,88 @@ class AlgorithmTests(unittest.TestCase):
 			self.assertEqual(float(restored.value_norm.mean), float(runner.value_norm.mean))
 
 
+class LegibilityTests(unittest.TestCase):
+
+	def make_reward(self, env, reward_type='simple', beta=1.0, temp=1.0, gamma=0.99):
+		nets = small_nets(env)
+		obs, _ = SequentialObjectivesEnv(env, 2).reset(jax.random.PRNGKey(0), 3)
+		# Larger weights than at initialisation, so that the reference's probabilities differ between targets
+		params = jax.tree_util.tree_map(lambda x: x * 3, nets.init_params(jax.random.PRNGKey(1), obs))['leader']
+		params['params']['actor_out']['kernel'] = params['params']['actor_out']['kernel'] * 100
+		return LegibilityReward(env, nets.leader, reward_type, beta, temp, gamma), nets, params
+
+	def test_posterior_matches_the_definition(self):
+		for grid, layout in ((False, 'legacy'), (False, 'fixed')):
+			env = make_env(grid, layout)
+			seq = SequentialObjectivesEnv(env, 2)
+			reward, nets, params = self.make_reward(env, beta=0.7, temp=0.5)
+			for active, timestep in (((True, True, True), 0), ((True, True, True), 3), ((True, False, True), 5)):
+				with self.subTest(layout=layout, active=active, timestep=timestep):
+					state = seq_state(env, [[0, 1], [4, 4]], 2, food_active=active, timestep=timestep).env
+					scores = []
+					for goal in range(3):
+						obs = seq.informed_obs(state.replace(objective=jnp.int32(goal)), on_reset=timestep == 0)[0]
+						logits = nets.leader.apply(params, jnp.zeros((1, 1)), jnp.asarray(obs, jnp.float32)[None, None], jnp.zeros((1, 1), bool))[1][0, 0]
+						scores.append(0.7 * np.asarray(jax.nn.log_softmax(logits)) / 0.5)
+					likelihood = np.exp(np.array(scores)) * np.array(active)[:, None]
+					expected = likelihood[2] / likelihood.sum(axis=0)
+					self.assertGreater(np.ptp(expected), 1e-3)
+					batch = jax.tree_util.tree_map(lambda x: jnp.repeat(x[None], 6, axis=0), state)
+					np.testing.assert_allclose(np.asarray(reward.target_posterior(params, batch, jnp.arange(6))), expected, rtol=1e-3, atol=1e-5)
+
+	def test_a_single_candidate_is_certain(self):
+		env = make_env()
+		reward, _, params = self.make_reward(env)
+		state = seq_state(env, [[0, 1], [4, 4]], 1, food_active=(False, True, False)).env
+		batch = jax.tree_util.tree_map(lambda x: x[None], state)
+		self.assertAlmostEqual(float(reward.target_posterior(params, batch, jnp.array([2]))[0]), 1.0, places=5)
+
+	def test_reward_types(self):
+		env = make_env()
+		posterior, team, picked = jnp.array([0.5, 0.5, 0.25]), jnp.array([0.0, 2.0, 10.0]), jnp.array([False, False, True])
+		for reward_type, expected in (('simple', [0.5, 0.5, 2.5]), ('reward', [0.0005, 1.0, 25.0]), ('info', [0.5, 2.5, 102.5])):
+			with self.subTest(reward=reward_type):
+				reward, *_ = self.make_reward(env, reward_type, gamma=0.9)
+				np.testing.assert_allclose(np.asarray(reward.rewards(posterior, team, picked)), expected, rtol=1e-4)
+
+	def test_invalid_rewards_and_recurrent_references(self):
+		env = make_env()
+		with self.assertRaises(ValueError):
+			LegibilityReward(env, small_nets(env).leader, 'q_vals', 1.0, 1.0, 0.99)
+		with self.assertRaises(ValueError):
+			LegibilityReward(env, small_nets(env, leader_gru=4).leader, 'simple', 1.0, 1.0, 0.99)
+		with self.assertRaises(ValueError):
+			make_update(SequentialObjectivesEnv(env, 2), small_nets(env), small_config(), jnp.float32, self.make_reward(env)[0])
+
+	def test_update_keeps_the_returns_of_the_roles_apart(self):
+		env = make_env()
+		seq = SequentialObjectivesEnv(env, 2)
+		config = small_config()
+		nets = MAPPONetworks(env.n_actions, 1, [16], 1, [16], 0, 8, legible=True)
+		tx = make_optimizer(1e-3, 0.5)
+		runners = {}
+		for reward_type in ('simple', 'reward'):
+			reward, _, ref_params = self.make_reward(env, reward_type)
+			runner = init_runner(seq, nets, tx, config.n_envs, 3, jax.random.PRNGKey(0), ref_params=ref_params)
+			before = jax.device_get((runner.train_state.params, runner.ref_params))
+			runner, metrics = make_train_chunk(make_update(seq, nets, config, jnp.float32, reward), 1, 1)(runner, jax.random.PRNGKey(1))
+			after = jax.device_get((runner.train_state.params, runner.ref_params))
+			changed = {role: any(not np.array_equal(a, b) for a, b in zip(jax.tree_util.tree_leaves(before[0][role]), jax.tree_util.tree_leaves(after[0][role])))
+			           for role in before[0]}
+			self.assertEqual(changed, {'leader': True, 'follower': True, 'critic': True, LEADER_CRITIC: True})
+			jax.tree_util.tree_map(np.testing.assert_array_equal, before[1], after[1])
+			self.assertTrue(0 < float(metrics['posterior'][0]) < 1)
+			runners[reward_type] = runner
+		# The first rollout is the same for both rewards: same team returns, different legibility returns
+		self.assertEqual(float(runners['simple'].value_norm.mean), float(runners['reward'].value_norm.mean))
+		self.assertNotAlmostEqual(float(runners['simple'].leader_value_norm.mean), float(runners['reward'].leader_value_norm.mean))
+
+		with tempfile.TemporaryDirectory() as tmp:
+			save_checkpoint(runners['simple'], Path(tmp))
+			restored = load_checkpoint(init_runner(seq, nets, tx, config.n_envs, 3, jax.random.PRNGKey(5), ref_params=ref_params), Path(tmp) / 'mappo.checkpoint')
+			self.assertEqual(float(restored.leader_value_norm.mean), float(runners['simple'].leader_value_norm.mean))
+
+
 class TrainerTests(unittest.TestCase):
 
 	def setUp(self):
@@ -333,7 +416,42 @@ class TrainerTests(unittest.TestCase):
 		self.assertTrue((self.tmp / 'data' / 'performances' / 'lb_foraging' / 'train_performances_mappo_informed_2a_fixed-obs_jax.yaml').is_file())
 		self.assertEqual(train_lb_mappo_jax.model_dir_name(False, 'none', 'legacy'), 'lb_coop_mixed_mappo_blind_jax')
 
+	def test_legible_leader_needs_its_reference(self):
+		self.run_trainer('--legible', '--seeds', '1')
+		self.assertIn('Reference leader not found', next((self.tmp / 'logs').iterdir()).read_text())
+		self.assertFalse((self.tmp / 'models' / 'lb_coop_mappo_legible_jax_fixed-obs').exists())
+
+		self.run_trainer('--goal-access', 'both', '--seeds', '1')
+		config = Path('8x8-field') / '2-agents' / '2-foods_2-food-level'
+		informed = self.tmp / 'models' / 'lb_coop_mappo_informed_jax_fixed-obs' / config
+		if not (informed / 'best').exists():
+			shutil.copytree(next((informed / '1').iterdir()), informed / 'best')
+		self.run_trainer('--legible', '--reward', 'simple', '--beta', '0.5', '--seeds', '1')
+		run = next((self.tmp / 'models' / 'lb_coop_mappo_legible_jax_fixed-obs' / config / '1').iterdir())
+		for role in ('leader', 'follower', 'critic', LEADER_CRITIC):
+			self.assertTrue((run / ('mappo_%s.model' % role)).is_file(), role)
+		with open(run / 'mappo_config.yaml') as file:
+			saved = yaml.safe_load(file)
+		self.assertEqual(saved['legible'], {'reward': 'simple', 'beta': 0.5, 'temp': 1.0, 'reference': 'both'})
+		self.assertEqual(saved['goal_access'], 'leader')
+		self.assertTrue((self.tmp / 'data' / 'performances' / 'lb_foraging' / 'train_performances_mappo_legible_2a_fixed-obs_jax.yaml').is_file())
+
+		# A reference trained for another setting is refused
+		config_file = informed / 'best' / 'mappo_config.yaml'
+		config_file.write_text(config_file.read_text().replace('food_level: 2', 'food_level: 3'))
+		for directory in (self.tmp / 'logs').iterdir():
+			directory.unlink()
+		self.run_trainer('--legible', '--seeds', '2')
+		self.assertIn('trained for another setting', next((self.tmp / 'logs').iterdir()).read_text())
+
+	def test_legible_leader_with_one_food_uses_the_task_reward(self):
+		self.run_trainer('--legible', '--n-foods-spawn', '1', '--seeds', '1')
+		run = next((self.tmp / 'models' / 'lb_coop_mappo_legible_jax_fixed-obs' / '8x8-field' / '2-agents' / '1-foods_2-food-level' / '1').iterdir())
+		self.assertFalse((run / 'mappo_leader_critic.model').exists())
+
 	def test_invalid_arguments_do_not_train(self):
+		self.run_trainer('--legible', '--goal-access', 'both')
+		self.run_trainer('--legible', '--legibility-temp', '0')
 		self.run_trainer('--n-envs', '3')
 		self.run_trainer('--objectives', '3')
 		self.assertFalse((self.tmp / 'models').exists())
@@ -354,6 +472,26 @@ class LauncherTests(unittest.TestCase):
 				self.assertEqual((args.total_steps, args.n_envs, args.rollout_steps, args.minibatches), (config.TOTAL_STEPS, config.N_ENVS,
 				                                                                                         config.ROLLOUT_STEPS, config.MINIBATCHES))
 				self.assertEqual(args.seeds, config.SEEDS)
+
+	def test_legible_configs_follow_the_baseline_ones(self):
+		configs = ROOT / 'scripts' / 'env_configs'
+		for kind in ('local', 'slurm'):
+			with self.subTest(config=kind):
+				config = run_train_lb_mappo_legible_jax.load_config(configs / ('lb_mappo_legible_jax_%s.toml' % kind))
+				baseline = vars(run_train_lb_mappo_jax.load_config(configs / ('lb_mappo_jax_%s.toml' % kind)))
+				self.assertEqual({k: v for k, v in vars(config).items() if k in baseline and k != 'LIMITS'}, {k: v for k, v in baseline.items() if k != 'LIMITS'})
+				args = train_lb_mappo_jax.args_parser(shlex.split(run_train_lb_mappo_legible_jax.build_command(config, 4))[2:])
+				self.assertEqual((args.legible, args.legible_reward, args.beta, args.temp, args.reference, args.goal_access, args.seeds),
+				                 (True, config.LEG_REWARD, config.BETA, config.TEMP, config.REFERENCE, 'leader', config.SEEDS))
+		text = (configs / 'lb_mappo_legible_jax_local.toml').read_text()
+		with tempfile.TemporaryDirectory() as tmp:
+			for old, new in (('GOAL_ACCESS = "leader"', 'GOAL_ACCESS = "both"'), ('LEG_REWARD = "simple"', 'LEG_REWARD = "q_vals"'), ('TEMP = 1.0', 'TEMP = 0.0')):
+				with self.subTest(change=new):
+					self.assertIn(old, text)
+					path = Path(tmp) / 'config.toml'
+					path.write_text(text.replace(old, new))
+					with self.assertRaises(ValueError):
+						run_train_lb_mappo_legible_jax.load_config(path)
 
 	def test_invalid_config(self):
 		text = (ROOT / 'scripts' / 'env_configs' / 'lb_mappo_jax_local.toml').read_text()
