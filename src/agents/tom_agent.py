@@ -138,3 +138,43 @@ class TomAgent(Agent):
 		return super().sub_acting(obs, logger, act_try, sample, conf, self._predict_task)
 
 
+class OracleInference:
+	"""
+	Mixin for a TomAgent (or subclass) that is told the leader's true task instead of inferring it: the upper bound of a team
+	with no uncertainty about the leader's goal. Inference returns the true task with probability 1, so every acting path of the
+	base class (action, sub_acting) uses the goal model of the true task, and predict_task is always the true task. The true task
+	must be given with set_true_task at the start of the interaction and after every task change.
+	"""
+
+	_true_task: str = ''
+
+	@property
+	def true_task(self) -> str:
+		return self._true_task
+
+	def set_true_task(self, task: str) -> None:
+		self._true_task = task
+		self._predict_task = task
+
+	def init_interaction(self, interaction_tasks: List[str]):
+		super().init_interaction(interaction_tasks)
+		if self._true_task in interaction_tasks:
+			self._predict_task = self._true_task
+
+	def reset_inference(self, tasks: List = None):
+		super().reset_inference(tasks)
+		if self._true_task in self._tasks:
+			self._predict_task = self._true_task
+
+	def bayesian_task_inference(self, sample: Tuple[jnp.ndarray, int], conf: float, logger: Optional[Logger]) -> Tuple[str, float]:
+		return self._true_task, 1.0
+
+	def task_inference(self, logger: Optional[Logger]) -> str:
+		return self._true_task
+
+
+class OracleTomAgent(OracleInference, TomAgent):
+	"""TomAgent that knows the leader's true task (see OracleInference)."""
+	pass
+
+

@@ -1,0 +1,18 @@
+# LB-Foraging legible collaboration tests of the DQN teams
+# bash scripts/run_test_lb_legible_collaboration_slurm.sh --toml scripts/test_configs/lb_legible_collaboration_default.toml
+# The model settings (VDN, CNN, architecture, gamma, ...) are constants in scripts/run_test_lb_legible_collaboration.py
+
+# Test configuration parameters
+[TEST]
+N_TESTS = 250         # Total number of test runs
+MODE = 2              # Team composition: 0 optimal leader and follower, 2 legible leader with optimal follower (see --mode)
+START_RUN = 0         # First run: 0 overwrites the results CSV, a later run appends to it
+TESTS_PER_JOB = 10    # Runs per chained Slurm job
+JAX = false           # true: models of the JAX trainers (models/lb_coop_[single|legible]_jax[_vdn]_dqn/), results in "*_jax.csv" files (optional, default false)
+ORACLE = false        # true: oracle follower, told the leader's true target instead of inferring it (upper bound), results in "*_oracle.csv" files (optional, default false)
+
+# Environment parameters
+[ENV]
+FIELD_LEN = 8         # Field length (square field)
+MAX_FOODS = 8         # Maximum number of foods in the field
+SPAWN_FOODS = 6       # Number of foods spawned at the start of each run

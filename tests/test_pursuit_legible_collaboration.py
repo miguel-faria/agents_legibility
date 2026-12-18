@@ -312,7 +312,7 @@ def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger:
 			if current_state not in deadlock_states:
 				deadlock_states.append(current_state)
 			act_try += 1
-			actions = (leader_agent.sub_acting(leader_obs, logger, act_try - 1, last_leader_sample, CONF, 'p%d' % n_preys_alive),
+			actions = (leader_agent.sub_acting(leader_obs, logger, act_try, last_leader_sample, CONF, 'p%d' % n_preys_alive),
 			           *[tom_agents[idx].sub_acting(tom_obs[idx], logger, act_try, last_leader_sample, CONF, 'p%d' % n_preys_alive) for idx in range(n_tom_hunters)])
 			# actions = (leader_agent.action(leader_obs, last_leader_sample, CONF, logger, task), tom_agent.sub_acting(tom_obs, logger, act_try, last_leader_sample, CONF))
 		else:
@@ -508,7 +508,7 @@ def run_test_iteration_jax(start_optim_models: Dict, start_leg_models: Dict, log
 			if current_state not in deadlock_states:
 				deadlock_states.append(current_state)
 			act_try += 1
-			actions = (leader_agent.sub_acting(leader_obs, logger, act_try - 1, last_leader_sample, CONF, model_task),
+			actions = (leader_agent.sub_acting(leader_obs, logger, act_try, last_leader_sample, CONF, model_task),
 			           *[tom_agents[idx].sub_acting(tom_obs[idx], logger, act_try, last_leader_sample, CONF, model_task) for idx in range(n_tom_hunters)])
 		else:
 			act_try = 0

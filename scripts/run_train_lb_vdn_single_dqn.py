@@ -112,7 +112,7 @@ def build_command(config, n_foods_spawn):
 def foods_order(config):
 	"""Numbers of foods to train, from the largest when the curriculum starts from the model with one more food."""
 	foods = range(config.LIMITS[0], config.LIMITS[1] + 1)
-	return reversed(foods) if config.USE_HIGHER_CURRICULUM else foods
+	return reversed(foods) if getattr(config, 'USE_HIGHER_CURRICULUM', False) else foods
 
 
 def run(config, build):

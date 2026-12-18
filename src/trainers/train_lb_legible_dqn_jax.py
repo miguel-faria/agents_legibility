@@ -1,13 +1,14 @@
 #! /usr/bin/env python
 """
 JAX-native version of train_lb_legible_dqn_v2.py: trains one legible (VDN or independent) DQN model per target food location in the
-cooperative LB-Foraging environment, using the optimal per-location models (train_lb_single_dqn_v2.py or train_lb_single_dqn_v2_jax.py)
+cooperative LB-Foraging environment, using the optimal per-location models of train_lb_single_dqn_v2_jax.py
 to compute the legible reward and to control the non-legible agents, then tests it and keeps the best model per location.
 
 The training loop is the vectorised one of train_lb_single_dqn_v2_jax.py, the legible parts are in lb_jax_legible_common.py.
 
-CLI, model paths and model/checkpoint names (food_<r>x<c>_single_model, food_<r>x<c>_final_single_model.checkpoints) are the same
-as train_lb_legible_dqn_v2.py, so models from both trainers are interchangeable (with the default `--obs-layout legacy`). The best
+CLI and model/checkpoint names (food_<r>x<c>_single_model, food_<r>x<c>_final_single_model.checkpoints) are the same as
+train_lb_legible_dqn_v2.py, but the models go to models/lb_coop[_mixed]_legible[_vdn]_dqn[_fixed-obs]_jax/ and the optimal models
+are read from models/lb_coop[_mixed]_single[_vdn]_dqn[_fixed-obs]_jax/, apart from the NumPy ones. The best
 success rates are recorded in a JAX-only performance file, train_legible[_vdn]_performances_<n>a[_mixed][_fixed-obs]_jax.yaml,
 separate from v2's.
 

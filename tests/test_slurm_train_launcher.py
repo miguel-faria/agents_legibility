@@ -34,15 +34,20 @@ class SlurmTrainLauncherTests(unittest.TestCase):
 	def test_combinations_and_host_settings(self):
 		wrapper = 'run_train_dqn_slurm_conda.sh'
 		# (launcher arguments) -> (job options, wrapper, wrapper arguments)
+		lb, pursuit = ('--env', 'lb_foraging'), ('--env', 'pursuit')
 		jobs = {
-			('lb_foraging', 'optimal'): (['--job-name=train_lb_foraging_vdn_optimal'], wrapper, ['lb_foraging', 'optimal']),
-			('lb_foraging', 'legible'): (['--job-name=train_lb_foraging_vdn_legible'], wrapper, ['lb_foraging', 'legible']),
-			('lb_foraging', 'optimal', 'jax'): (['--job-name=train_lb_foraging_vdn_optimal_jax'], wrapper, ['lb_foraging', 'optimal', 'jax']),
-			('lb_foraging', 'legible', 'jax'): (['--job-name=train_lb_foraging_vdn_legible_jax'], wrapper, ['lb_foraging', 'legible', 'jax']),
-			('pursuit', 'optimal'): ([], 'run_train_pursuit_single_vdn_slurm_conda.sh', []),
-			('pursuit', 'legible'): ([], 'run_train_pursuit_legible_vdn_slurm_conda.sh', []),
-			('pursuit', 'optimal', 'jax'): (['--job-name=train_pursuit_vdn_optimal_jax'], wrapper, ['pursuit', 'optimal', 'jax']),
-			('pursuit', 'legible', 'jax'): (['--job-name=train_pursuit_vdn_legible_jax'], wrapper, ['pursuit', 'legible', 'jax']),
+			(*lb, '--agent', 'optimal'): (['--job-name=train_lb_foraging_vdn_optimal'], wrapper, [*lb, '--agent', 'optimal', '--algo', 'dqn']),
+			(*lb, '--agent', 'legible', '--algo', 'dqn'): (['--job-name=train_lb_foraging_vdn_legible'], wrapper, [*lb, '--agent', 'legible', '--algo', 'dqn']),
+			(*lb, '--agent', 'optimal', '--jax'): (['--job-name=train_lb_foraging_vdn_optimal_jax'], wrapper, [*lb, '--agent', 'optimal', '--algo', 'dqn', '--jax']),
+			('--jax', '--agent=legible', '--env=lb_foraging'): (['--job-name=train_lb_foraging_vdn_legible_jax'], wrapper,
+			                                                     [*lb, '--agent', 'legible', '--algo', 'dqn', '--jax']),
+			(*lb, '--algo', 'mappo', '--jax'): (['--job-name=train_lb_foraging_mappo_jax'], wrapper, [*lb, '--agent', 'optimal', '--algo', 'mappo', '--jax']),
+			(*lb, '--agent', 'optimal', '--algo', 'mappo', '--jax'): (['--job-name=train_lb_foraging_mappo_jax'], wrapper,
+			                                                        [*lb, '--agent', 'optimal', '--algo', 'mappo', '--jax']),
+			(*pursuit, '--agent', 'optimal'): ([], 'run_train_pursuit_single_vdn_slurm_conda.sh', []),
+			(*pursuit, '--agent', 'legible'): ([], 'run_train_pursuit_legible_vdn_slurm_conda.sh', []),
+			(*pursuit, '--agent', 'optimal', '--jax'): (['--job-name=train_pursuit_vdn_optimal_jax'], wrapper, [*pursuit, '--agent', 'optimal', '--algo', 'dqn', '--jax']),
+			(*pursuit, '--agent', 'legible', '--jax'): (['--job-name=train_pursuit_vdn_legible_jax'], wrapper, [*pursuit, '--agent', 'legible', '--algo', 'dqn', '--jax']),
 		}
 		hosts = {
 			'artemis': ['--gres=gpu:1', '--time=5-00:00:00', '--qos=gpu-long', '--partition=a6000'],
@@ -58,31 +63,31 @@ class SlurmTrainLauncherTests(unittest.TestCase):
 					self.assertEqual(result.stdout.splitlines(), options + job_options + [str(ROOT / 'scripts' / script)] + wrapper_args)
 					self.assertTrue((ROOT / 'scripts' / script).is_file())
 
-	def test_extra_arguments_are_passed_to_the_wrapper(self):
+	def test_toml_is_passed_to_the_wrapper(self):
 		wrapper = str(ROOT / 'scripts' / 'run_train_dqn_slurm_conda.sh')
-		config = 'scripts/env_configs/lb_vdn_single_dqn_slurm_s8.toml'
-		result = self.run_launcher('artemis', 'lb_foraging', 'optimal', config)
+		configs = ROOT / 'scripts' / 'env_configs'
+		config = str(configs / 'lb_vdn_single_dqn_slurm_s8.toml')
+		result = self.run_launcher('artemis', '--env', 'lb_foraging', '--agent', 'optimal', '--toml', config)
 		self.assertEqual(result.returncode, 0, result.stderr)
-		self.assertEqual(result.stdout.splitlines()[-4:], [wrapper, 'lb_foraging', 'optimal', config])
-		config = 'scripts/env_configs/lb_vdn_single_dqn_jax_slurm_s8.toml'
-		result = self.run_launcher('a01', 'lb_foraging', 'optimal', 'jax', config)
+		self.assertEqual(result.stdout.splitlines()[-9:], [wrapper, '--env', 'lb_foraging', '--agent', 'optimal', '--algo', 'dqn', '--toml', config])
+		config = str(configs / 'lb_mappo_jax_slurm.toml')
+		result = self.run_launcher('a01', '--toml=' + config, '--algo', 'mappo', '--env', 'lb_foraging', '--jax')
 		self.assertEqual(result.returncode, 0, result.stderr)
-		self.assertEqual(result.stdout.splitlines()[-5:], [wrapper, 'lb_foraging', 'optimal', 'jax', config])
-		config = 'scripts/env_configs/pursuit_vdn_legible_dqn_jax_slurm.toml'
-		result = self.run_launcher('artemis', 'pursuit', 'legible', 'jax', config)
-		self.assertEqual(result.returncode, 0, result.stderr)
-		self.assertEqual(result.stdout.splitlines()[-5:], [wrapper, 'pursuit', 'legible', 'jax', config])
-		# jax is only recognised as the third argument: later ones are passed to the wrapper unchanged
-		result = self.run_launcher('artemis', 'pursuit', 'optimal', config, 'jax')
-		self.assertEqual(result.returncode, 0, result.stderr)
-		self.assertEqual(result.stdout.splitlines()[-3:], [str(ROOT / 'scripts' / 'run_train_pursuit_single_vdn_slurm_conda.sh'), config, 'jax'])
+		self.assertEqual(result.stdout.splitlines()[-10:], [wrapper, '--env', 'lb_foraging', '--agent', 'optimal', '--algo', 'mappo', '--jax', '--toml', config])
 
 	def test_invalid_arguments_and_hosts_do_not_submit(self):
+		config = str(ROOT / 'scripts' / 'env_configs' / 'lb_mappo_jax_slurm.toml')
 		for host, args in (
-			('artemis', ()), ('artemis', ('lb_foraging',)),
-			('artemis', ('unknown', 'optimal')), ('artemis', ('pursuit', 'unknown')), ('artemis', ('pursuit_numpy', 'optimal')),
-			('artemis', ('pursuit_jax', 'optimal')), ('artemis', ('lb_foraging_jax', 'legible')), ('artemis', ('jax', 'pursuit', 'optimal')),
-			('unknown', ('pursuit', 'legible')), ('a08', ('lb_foraging', 'optimal')),
+			('artemis', ()), ('artemis', ('--env', 'lb_foraging')), ('artemis', ('--agent', 'optimal')),
+			('artemis', ('lb_foraging', 'optimal')), ('artemis', ('--env', 'lb_foraging', '--agent', 'optimal', 'jax')),
+			('artemis', ('--env', 'unknown', '--agent', 'optimal')), ('artemis', ('--env', 'pursuit', '--agent', 'unknown')),
+			('artemis', ('--env', 'pursuit', '--agent', 'optimal', '--algo', 'ppo')), ('artemis', ('--env', '--agent', 'optimal')),
+			('artemis', ('--env', 'lb_foraging', '--agent')), ('artemis', ('--env=', '--agent', 'optimal')),
+			('unknown', ('--env', 'pursuit', '--agent', 'legible')), ('a08', ('--env', 'lb_foraging', '--agent', 'optimal')),
+			('artemis', ('--env', 'lb_foraging', '--algo', 'mappo')), ('artemis', ('--env', 'pursuit', '--algo', 'mappo', '--jax')),
+			('artemis', ('--env', 'lb_foraging', '--agent', 'legible', '--algo', 'mappo', '--jax')),
+			('artemis', ('--env', 'pursuit', '--agent', 'optimal', '--toml', config)),
+			('artemis', ('--env', 'lb_foraging', '--agent', 'legible', '--toml', 'missing.toml')),
 		):
 			with self.subTest(host=host, args=args):
 				result = self.run_launcher(host, *args)
@@ -124,28 +129,39 @@ class TrainWrapperTests(unittest.TestCase):
 
 	def test_launcher_and_default_configs(self):
 		configs = ROOT / 'scripts' / 'env_configs'
+		custom = str(configs / 'lb_vdn_single_dqn_slurm_s8.toml')
+		lb, pursuit = ('--env', 'lb_foraging'), ('--env', 'pursuit')
 		for host, args, launcher, config in (
-			('laptop', ('lb_foraging', 'optimal'), 'run_train_lb_vdn_single_dqn.py', 'lb_vdn_single_dqn.toml'),
-			('artemis', ('lb_foraging', 'legible'), 'run_train_lb_vdn_legible_dqn.py', 'lb_vdn_legible_dqn_slurm.toml'),
-			('laptop', ('lb_foraging', 'optimal', 'jax'), 'run_train_lb_vdn_single_dqn_jax.py', 'lb_vdn_single_dqn_jax.toml'),
-			('a01', ('lb_foraging', 'legible', 'jax'), 'run_train_lb_vdn_legible_dqn_jax.py', 'lb_vdn_legible_dqn_jax_slurm.toml'),
-			('maia', ('pursuit', 'optimal', 'jax'), 'run_train_pursuit_single_vdn_dqn_jax.py', 'pursuit_vdn_single_dqn_jax_slurm.toml'),
-			('laptop', ('pursuit', 'legible', 'jax'), 'run_train_pursuit_legible_vdn_dqn_jax.py', 'pursuit_vdn_legible_dqn_jax_local.toml'),
-			('artemis', ('lb_foraging', 'optimal', 'x.toml'), 'run_train_lb_vdn_single_dqn.py', None),
+			('laptop', (*lb, '--agent', 'optimal'), 'run_train_lb_vdn_single_dqn.py', 'lb_vdn_single_dqn.toml'),
+			('artemis', (*lb, '--agent', 'legible', '--algo', 'dqn'), 'run_train_lb_vdn_legible_dqn.py', 'lb_vdn_legible_dqn_slurm.toml'),
+			('laptop', (*lb, '--agent', 'optimal', '--jax'), 'run_train_lb_vdn_single_dqn_jax.py', 'lb_vdn_single_dqn_jax.toml'),
+			('a01', ('--jax', '--agent=legible', '--env=lb_foraging'), 'run_train_lb_vdn_legible_dqn_jax.py', 'lb_vdn_legible_dqn_jax_slurm.toml'),
+			('laptop', (*lb, '--algo', 'mappo', '--jax'), 'run_train_lb_mappo_jax.py', 'lb_mappo_jax_local.toml'),
+			('artemis', (*lb, '--agent', 'optimal', '--algo=mappo', '--jax'), 'run_train_lb_mappo_jax.py', 'lb_mappo_jax_slurm.toml'),
+			('maia', (*pursuit, '--agent', 'optimal', '--jax'), 'run_train_pursuit_single_vdn_dqn_jax.py', 'pursuit_vdn_single_dqn_jax_slurm.toml'),
+			('laptop', (*pursuit, '--agent', 'legible', '--jax'), 'run_train_pursuit_legible_vdn_dqn_jax.py', 'pursuit_vdn_legible_dqn_jax_local.toml'),
+			('artemis', (*lb, '--agent', 'optimal', '--toml', custom), 'run_train_lb_vdn_single_dqn.py', None),
+			('laptop', ('--toml=' + custom, *lb, '--agent', 'optimal'), 'run_train_lb_vdn_single_dqn.py', None),
 		):
 			with self.subTest(host=host, args=args):
 				result, launched = self.run_wrapper(host, *args)
 				self.assertEqual(result.returncode, 0, result.stderr)
-				expected = str(configs / config) if config else 'x.toml'
+				expected = str(configs / config) if config else custom
 				self.assertEqual(launched, [str(ROOT / 'scripts' / launcher), '--config', expected])
 				self.assertTrue((ROOT / 'scripts' / launcher).is_file())
 				if config:
 					self.assertTrue((configs / config).is_file())
 
 	def test_invalid_arguments_and_missing_defaults_do_not_launch(self):
+		lb = ('--env', 'lb_foraging')
 		for host, args in (
-			('laptop', ()), ('laptop', ('lb_foraging',)), ('laptop', ('pursuit', 'optimal')), ('laptop', ('unknown', 'legible')),
-			('artemis', ('lb_foraging', 'optimal')), ('a01', ('lb_foraging', 'optimal', 'jax')),
+			('laptop', ()), ('laptop', lb), ('laptop', ('--agent', 'optimal')), ('laptop', ('lb_foraging', 'optimal')),
+			('laptop', (*lb, '--agent', 'optimal', 'jax')), ('laptop', ('--env', 'pursuit', '--agent', 'optimal')),
+			('laptop', ('--env', 'unknown', '--agent', 'legible')), ('laptop', (*lb, '--agent', 'optimal', '--algo', 'ppo')),
+			('artemis', (*lb, '--agent', 'optimal')), ('a01', (*lb, '--agent', 'optimal', '--jax')), ('laptop', (*lb, '--algo', 'mappo')),
+			('laptop', ('--env', 'pursuit', '--algo', 'mappo', '--jax')), ('laptop', (*lb, '--agent', 'legible', '--algo', 'mappo', '--jax')),
+			('laptop', (*lb, '--agent', 'optimal', '--toml')), ('laptop', (*lb, '--agent', 'optimal', '--toml', 'missing.toml')),
+			('laptop', (*lb, '--agent', '--jax')),
 		):
 			with self.subTest(host=host, args=args):
 				result, launched = self.run_wrapper(host, *args)

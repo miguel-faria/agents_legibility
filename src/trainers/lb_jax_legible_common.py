@@ -317,12 +317,12 @@ def load_optimal_params(optim_dir: Path, food_locs: List[Tuple[int, int]], templ
 	if all_foods:
 		path = optim_dir / (ALL_FOODS_MODEL + MODEL_SUFFIX + '.model')
 		if not path.is_file():
-			raise FileNotFoundError('Optimal model %s not found, train it with train_lb_single_dqn_v3[_jax].py first' % path)
+			raise FileNotFoundError('Optimal model %s not found, train it with train_lb_single_dqn_v3_jax.py first' % path)
 		return load_model_parameters(path, template)
 	paths = [optimal_model_file(optim_dir, loc) for loc in food_locs]
 	missing = [loc for loc, path in zip(food_locs, paths) if path is None]
 	if missing:
-		raise FileNotFoundError('Optimal models missing in %s for locations %s, train them with train_lb_single_dqn_v2.py or train_lb_single_dqn_v2_jax.py first'
+		raise FileNotFoundError('Optimal models missing in %s for locations %s, train them with train_lb_single_dqn_v2_jax.py first'
 		                        % (optim_dir, ', '.join('%dx%d' % loc for loc in missing)))
 	params = [load_model_parameters(path, template) for path in paths]
 	return jax.tree_util.tree_map(lambda *xs: jnp.stack(xs), *params)
@@ -472,9 +472,9 @@ def run_legible_training(args: argparse.Namespace, all_foods: bool) -> None:
 	log_filename = ('train_lb_coop_legible_%s%s_dqn_%dx%d-field_%d-agents_%d-foods_%d-food-level' % (version, '_vdn' if use_vdn else '', field_size[0], field_size[1],
 	                                                                                                  n_agents, n_foods_spawn, food_level)) + '_' + start_time
 	config_dirs = Path('%dx%d-field' % field_size) / ('%d-agents' % n_agents) / ('%d-foods_%d-food-level' % (n_foods_spawn, food_level))
-	models_path = models_dir / ('lb_coop%s_legible%s_dqn%s' % (mixed, '_vdn' if use_vdn else '', layout_suffix)) / config_dirs
-	# the optimal models must have been trained with the same observation layout
-	optim_dir = models_dir / ('lb_coop%s_single%s_dqn%s' % (mixed, '_vdn' if args.opt_vdn else '', layout_suffix)) / config_dirs / 'best'
+	models_path = models_dir / ('lb_coop%s_legible_jax%s_dqn%s' % (mixed, '_vdn' if use_vdn else '', layout_suffix)) / config_dirs
+	# the optimal models must have been trained by the JAX trainers with the same observation layout
+	optim_dir = models_dir / ('lb_coop%s_single_jax%s_dqn%s' % (mixed, '_vdn' if args.opt_vdn else '', layout_suffix)) / config_dirs / 'best'
 	perf_file = (data_dir / 'performances' / 'lb_foraging' /
 	             ('train_legible%s_performances_%sa%s%s%s_jax.yaml' % ('_vdn' if use_vdn else '', str(n_agents), mixed, layout_suffix, '_all_foods' if all_foods else '')))
 	field_idx = '%dx%d' % field_size

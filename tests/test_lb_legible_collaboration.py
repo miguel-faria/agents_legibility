@@ -9,7 +9,7 @@ import logging
 from pathlib import Path
 from typing import List, Tuple, Dict, Callable, Optional, Union
 from agents.agent import Agent
-from agents.tom_agent import TomAgent
+from agents.tom_agent import TomAgent, OracleInference, OracleTomAgent
 from utilities.tests.legible_collaboration import (LEADER_ID, TOM_ID, RNG_SEED, CONF, MODEL_SUFFIX, add_agent_arguments, add_test_arguments, cnn_input_shape,
                                                    field_size_and_sight, is_deadlock, load_architecture, log_run_summary, make_team, make_test_logger,
                                                    resolve_dirs, run_tests, setup_jax, timestamp)
@@ -45,6 +45,24 @@ class TargetObsTomAgent(TomAgent):
 		if task == '':
 			self._predict_task, _ = self.bayesian_task_inference(sample, conf, logger)
 		return Agent.sub_acting(self, obs[self._predict_task], logger, act_try, sample, conf, self._predict_task)
+
+
+class OracleTargetObsTomAgent(OracleInference, TargetObsTomAgent):
+	"""Oracle follower for location-agnostic (v3) models: knows the leader's true target and acts on its observation of it."""
+	pass
+
+
+def follower_class(version: str, oracle: bool) -> type:
+	"""Follower class of a test: ToM follower (Bayesian goal inference) or oracle follower (told the true goal), per model version."""
+	if version == 'v3':
+		return OracleTargetObsTomAgent if oracle else TargetObsTomAgent
+	return OracleTomAgent if oracle else TomAgent
+
+
+def results_suffix(obs_layout: str, version: str, use_jax: bool, oracle: bool) -> str:
+	"""Suffix of the results CSV of a test, so tests with different models or followers never share a file."""
+	return (('' if obs_layout == 'legacy' else '_fixed-obs') + ('_v3' if version == 'v3' else '') + ('_jax' if use_jax else '') +
+	        ('_oracle' if oracle else ''))
 
 
 def target_observations(env: FoodCOOPLBForaging, targets: List[Tuple], agent_idx: int, use_cnn: bool, cnn_shape: Tuple, at_reset: bool = False) -> Dict[str, np.ndarray]:
@@ -153,12 +171,13 @@ def load_models(logger: logging.Logger, opt_models_dir: Path, leg_models_dir: Pa
 def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger: logging.Logger, test_mode: int, run_n: int, n_agents: int, player_level: int, field_dims: Tuple[int, int],
                        max_foods: int, player_sight: int, max_steps: int, foods_lvl: int, rng_seed: int, food_locs: List[Tuple], use_render: bool, use_cnn: bool,
                        max_foods_spawn: int, opt_models_dir: Path, leg_models_dir: Path, gamma: float, num_layers: int, act_function: Callable, layer_sizes: List[int],
-                       use_dueling: bool, use_ddqn: bool, cnn_properties: List = None, obs_layout: str = 'legacy', version: str = 'v2') -> Dict:
+                       use_dueling: bool, use_ddqn: bool, cnn_properties: List = None, obs_layout: str = 'legacy', version: str = 'v2',
+                       oracle: bool = False) -> Dict:
 
-	# Initialize the agents for the interaction (v3: the ToM agent works on per-target observations)
+	# Initialize the agents for the interaction (v3: the ToM agent works on per-target observations; oracle: the follower is told
+	# the true target instead of inferring it, the upper bound of the team)
 	location_agnostic = version == 'v3'
-	leader_agent, (tom_agent, ) = make_team(test_mode, start_optim_models, start_leg_models, 1, rng_seed,
-	                                        TargetObsTomAgent if location_agnostic else TomAgent)
+	leader_agent, (tom_agent, ) = make_team(test_mode, start_optim_models, start_leg_models, 1, rng_seed, follower_class(version, oracle))
 	loc_by_task = {str(loc): loc for loc in food_locs}
 
 	env = FoodCOOPLBForaging(n_agents, player_level, field_dims, max_foods, player_sight, max_steps, True, foods_lvl, rng_seed, food_locs, use_render=use_render,
@@ -175,6 +194,8 @@ def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger:
 	tasks = [str(food) for food in spawned_foods]
 	tasks.sort()
 	leader_agent.init_interaction(tasks)
+	if oracle:
+		tom_agent.set_true_task(task)
 	tom_agent.init_interaction(tasks)
 	
 	# Setup environment for test
@@ -279,11 +300,11 @@ def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger:
 				elif test_mode == 1:
 					leader_agent.goal_models = optim_models
 					tom_agent.goal_models = leg_models
-					tom_agent.sample_models = optim_models
+					tom_agent.sample_models = leg_models
 				elif test_mode == 2:
 					leader_agent.goal_models = leg_models
 					tom_agent.goal_models = optim_models
-					tom_agent.sample_models = leg_models
+					tom_agent.sample_models = optim_models
 				else:
 					leader_agent.goal_models = leg_models
 					tom_agent.goal_models = leg_models
@@ -293,6 +314,8 @@ def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger:
 				next_obj = foods_left.pop(rng_gen.integers(n_foods_left))
 				task = str(next_obj)
 				env.set_objective(next_obj)
+				if oracle:
+					tom_agent.set_true_task(task)
 
 		if location_agnostic:
 			# The leader acts on its observation of the current target, the ToM agent and its samples on one observation per remaining task
@@ -309,7 +332,7 @@ def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger:
 			if current_state not in deadlock_states:
 				deadlock_states.append(current_state)
 			act_try += 1
-			actions = (leader_agent.sub_acting(leader_obs, logger, act_try - 1, last_leader_sample, CONF, task),
+			actions = (leader_agent.sub_acting(leader_obs, logger, act_try, last_leader_sample, CONF, task),
 			           tom_agent.sub_acting(tom_obs, logger, act_try, last_leader_sample, CONF))
 			# actions = (leader_agent.action(leader_obs, last_leader_sample, CONF, logger, task), tom_agent.sub_acting(tom_obs, logger, act_try, last_leader_sample, CONF))
 		else:
@@ -341,10 +364,10 @@ def eval_legibility(n_runs: int, test_mode: int, logger: logging.Logger, opt_mod
                     player_level: int, player_sight: int, max_foods: int, max_foods_spawn: int, food_locs: List[Tuple], foods_lvl: int, max_steps: int, gamma: float,
                     num_layers: int, act_function: Callable, layer_sizes: List[int], use_cnn: bool, use_dueling: bool, use_ddqn: bool, data_dir: Path,
                     cnn_properties: List = None, run_paralell: bool = False, use_render: bool = False, start_run: int = 0, obs_layout: str = 'legacy',
-                    version: str = 'v2'):
-	
-	# Results of the location-agnostic (v3) models go to their own files
-	layout_suffix = ('' if obs_layout == 'legacy' else '_fixed-obs') + ('_v3' if version == 'v3' else '')
+                    version: str = 'v2', use_jax: bool = False, oracle: bool = False):
+
+	# Results of the location-agnostic (v3) models, of the JAX-trained models and of the oracle follower go to their own files
+	layout_suffix = results_suffix(obs_layout, version, use_jax, oracle)
 	env = FoodCOOPLBForaging(n_agents, player_level, field_dims, max_foods, player_sight, max_steps, True, foods_lvl, RNG_SEED, food_locs, use_render=use_render,
 	                         use_encoding=True, agent_center=True, grid_observation=use_cnn, obs_layout=obs_layout)
 	cnn_shape = cnn_input_shape(env, use_cnn)
@@ -362,7 +385,8 @@ def eval_legibility(n_runs: int, test_mode: int, logger: logging.Logger, opt_mod
 		return dict(test_mode=test_mode, run_n=run, n_agents=n_agents, player_level=player_level, field_dims=field_dims, max_foods=max_foods, player_sight=player_sight,
 		            max_steps=max_steps, foods_lvl=foods_lvl, rng_seed=RNG_SEED + run, food_locs=food_locs, use_render=use_render, use_cnn=use_cnn,
 		            max_foods_spawn=max_foods_spawn, opt_models_dir=opt_models_dir, leg_models_dir=leg_models_dir, gamma=gamma, num_layers=num_layers,
-		            layer_sizes=layer_sizes, use_dueling=use_dueling, use_ddqn=use_ddqn, cnn_properties=cnn_properties, obs_layout=obs_layout, version=version)
+		            layer_sizes=layer_sizes, use_dueling=use_dueling, use_ddqn=use_ddqn, cnn_properties=cnn_properties, obs_layout=obs_layout, version=version,
+		            oracle=oracle)
 	
 	results_dir = data_dir / 'performances' / 'lb_foraging'
 	results_name = 'test_mode-%d_field_%d-%d_foods-%d_agents-%d%s' % (test_mode, field_dims[0], field_dims[1], max_foods_spawn, n_agents, layout_suffix)
@@ -393,7 +417,13 @@ def main():
 	parser.add_argument('--version', dest='version', type=str, default='v2', choices=['v2', 'v3'],
 						help='Models to evaluate: v2 - one model per food location (train_lb_*_dqn_v2[_jax].py, train_lb_legible_dqn_jax.py); '
 						     'v3 - location-agnostic all_foods models (train_lb_*_dqn_v3[_jax].py), results saved with a "_v3" suffix')
-	
+	parser.add_argument('--jax', dest='use_jax', action='store_true',
+						help='Evaluate the models of the JAX trainers (models/lb_coop_{single,legible}_jax[_vdn]_dqn[_fixed-obs]/), results saved '
+						     'with a "_jax" suffix; the models are played in the NumPy environment, as the NumPy ones')
+	parser.add_argument('--oracle', dest='oracle', action='store_true',
+						help='Oracle follower (upper bound): the follower is told the leader\'s true target instead of inferring it and acts with '
+						     'its goal model for that target (the follower models of --mode); results saved with an "_oracle" suffix')
+
 	args = parser.parse_args()
 	
 	# Test parameter
@@ -423,7 +453,11 @@ def main():
 	use_vdn = args.use_vdn
 	obs_layout = args.obs_layout
 	version = args.version
+	use_jax = args.use_jax
+	oracle = args.oracle
 	layout_suffix = '' if obs_layout == 'legacy' else '_fixed-obs'
+	# JAX-trained models are kept in their own directories, lb_coop_{single,legible}_jax[_vdn]_dqn[_fixed-obs] (as the JAX trainers save them)
+	jax_tag = '_jax' if use_jax else ''
 	
 	setup_jax(args.fraction, use_gpu)
 	field = field_size_and_sight(field_lengths)
@@ -431,10 +465,11 @@ def main():
 		return
 	field_size, sight = field
 	log_dir, data_dir, models_dir = resolve_dirs(args)
-	log_filename = (('test_lb_coop_legibile_%dx%d-field_mode-%d_%d-foods_%d-food-level' % (field_size[0], field_size[1], mode, n_foods_spawn, food_level)) +
+	log_filename = (('test_lb_coop_legibile%s%s_%dx%d-field_mode-%d_%d-foods_%d-food-level' % ('_jax' if use_jax else '', '_oracle' if oracle else '',
+	                                                                                          field_size[0], field_size[1], mode, n_foods_spawn, food_level)) +
 	                '_' + timestamp())
-	leg_models_dir = models_dir / ('lb_coop_legible%s_dqn%s' % ('_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
-	opt_models_dir = models_dir / ('lb_coop_single%s_dqn%s' % ('_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
+	leg_models_dir = models_dir / ('lb_coop_legible%s%s_dqn%s' % (jax_tag, '_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
+	opt_models_dir = models_dir / ('lb_coop_single%s%s_dqn%s' % (jax_tag, '_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
 	
 	with open(data_dir / 'configs' / 'layouts' / 'lb_foraging' / 'field_configs.yaml') as config_file:
 		config_params = yaml.safe_load(config_file)
@@ -447,7 +482,7 @@ def main():
 	
 	eval_legibility(n_runs, mode, logger, opt_models_dir, leg_models_dir, field_size, n_agents, player_level, sight, n_foods, n_foods_spawn, food_locs, food_level,
 	                steps_episode, gamma, n_layers, relu, layer_sizes, use_cnn, use_dueling_dqn, use_ddqn, data_dir, cnn_properties, use_paralell, use_render, start_run,
-	                obs_layout=obs_layout, version=version)
+	                obs_layout=obs_layout, version=version, use_jax=use_jax, oracle=oracle)
 	
 	return 0
 

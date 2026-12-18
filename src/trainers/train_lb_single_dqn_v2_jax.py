@@ -10,9 +10,10 @@ iterates `--chunk-steps` vectorised steps (acting, storing, gradient and target 
 only runs between chunks, to log and to check whether `--iterations` episodes have been completed. The tests run the
 N_TESTS episodes in parallel with `vmap` and `lax.scan`.
 
-CLI, model paths and model/checkpoint formats are the same as train_lb_single_dqn_v2.py, so models from both trainers are
-interchangeable (with the default `--obs-layout legacy`). The best success rates are recorded in a JAX-only performance file,
-train_performances[_vdn]_<n>a[_mixed][_fixed-obs]_jax.yaml, separate from v2's. The building blocks are in lb_jax_common.py.
+CLI and model/checkpoint formats are the same as train_lb_single_dqn_v2.py, but the models go to their own directory,
+models/lb_coop[_mixed]_single[_vdn]_dqn[_fixed-obs]_jax/ (v2's without the _jax suffix), so that JAX- and NumPy-trained models are
+never mixed (test_lb_legible_collaboration.py --jax evaluates them). The best success rates are recorded in a JAX-only performance
+file, train_performances[_vdn]_<n>a[_mixed][_fixed-obs]_jax.yaml, separate from v2's. The building blocks are in lb_jax_common.py.
 
 Differences to v2:
 	- with --n-envs > 1, --train-freq and --target-freq count vectorised steps (each adds n-envs transitions), --warmup-steps
@@ -235,7 +236,7 @@ def main():
 	log_filename = (('train_lb_coop_single_jax_dqn_%dx%d-field_%d-agents_%d-foods_%d-food-level' % (field_size[0], field_size[1], n_agents,
 	                                                                                                n_foods_spawn, food_level)) +
 	                '_' + start_time)
-	model_path = (models_dir / ('lb_coop%s_single%s_dqn%s' % ('_mixed' if not force_coop else '', '_vdn' if use_vdn else '', layout_suffix)) /
+	model_path = (models_dir / ('lb_coop%s_single_jax%s_dqn%s' % ('_mixed' if not force_coop else '', '_vdn' if use_vdn else '', layout_suffix)) /
 	              ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents) / ('%d-foods_%d-food-level' % (n_foods_spawn, food_level)))
 	perf_file = (data_dir / 'performances' / 'lb_foraging' /
 	             ('train_performances%s_%sa%s%s_jax.yaml' % ('_vdn' if use_vdn else '', str(n_agents), '_mixed' if not force_coop else '', layout_suffix)))

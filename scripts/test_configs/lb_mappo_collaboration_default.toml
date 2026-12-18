@@ -1,0 +1,20 @@
+# LB-Foraging legible collaboration tests of the end-to-end MAPPO pairs
+# bash scripts/run_test_lb_legible_collaboration_slurm.sh --toml scripts/test_configs/lb_mappo_collaboration_default.toml --mappo
+# The runs replay the configurations of the DQN tests (same run numbers), so results can be paired by test_nr.
+# The environment constants (food level, steps per run, ...) are in scripts/run_test_lb_mappo_collaboration.py
+
+# Test configuration parameters
+[TEST]
+N_TESTS = 250              # Total number of test runs
+START_RUN = 0              # First run: 0 overwrites the results CSV, a later run appends to it
+TESTS_PER_JOB = 50         # Runs per chained Slurm job (all the runs of a job are played at once)
+GOAL_ACCESS = "leader"     # MAPPO variant: "leader" (baseline), "both" (follower also sees the target), "none" (lower bound) (optional, default "leader")
+LEADER_MODEL = "best"      # Leader models: "best" or a training seed, e.g. "20261205" (its latest run) (optional, default "best")
+FOLLOWER_MODEL = ""        # Follower models: "" for the leader's (self-play), "best" or another seed for cross-play (optional)
+SAMPLE_ACTIONS = false     # true: sample the actions instead of taking the greedy ones, results in "*_sampled.csv" files (optional, default false)
+
+# Environment parameters
+[ENV]
+FIELD_LEN = 8              # Field length (square field)
+MAX_FOODS = 8              # Maximum number of foods in the field
+SPAWN_FOODS = 6            # Number of foods spawned at the start of each run (the MAPPO models of this number of foods are loaded)

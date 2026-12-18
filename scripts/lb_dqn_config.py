@@ -47,6 +47,8 @@ def load_config(path, schema, choices, *, allow_empty_seeds=False, optional=None
 		('LIMITS', int, 2, 2), ('RESTART_INFO', str, 3, 3),
 		('SEEDS', int, 0 if allow_empty_seeds else 1, None),
 	):
+		if key not in values:
+			continue
 		items = values[key]
 		if (len(items) < minimum or (maximum is not None and len(items) > maximum)
 				or any(type(item) is not item_type for item in items)):
