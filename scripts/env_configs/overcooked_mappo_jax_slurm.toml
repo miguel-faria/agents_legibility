@@ -1,0 +1,62 @@
+# End-to-end MAPPO baseline for Overcooked on the cluster
+# (scripts/run_train_overcooked_mappo_jax.py -> src/trainers/train_overcooked_mappo_jax.py):
+#   bash scripts/slurm_train_launcher.sh --env overcooked --algo mappo --jax
+# The leader (agent 0) sees the recipe, the recurrent follower does not; centralised goal-aware critic, delivery reward plus annealed shaped
+# rewards. The recipe is random in each episode, which ends at the first correct delivery (unless TRAIN.OBJECTIVES > 0).
+
+[MAPPO]
+ARCHITECTURE = "v3"            # actor layers (and CNN layers with USE_CNN) from data/configs/q_network_architectures.yaml
+CRITIC_ARCHITECTURE = ""       # "" -> same as ARCHITECTURE (same CNN layers required with USE_CNN)
+GOAL_ACCESS = "leader"         # "leader" (baseline), "both" (follower sees the recipe too: ceiling), "none" (no actor sees it: lower bound)
+GRU_SIZE = 128
+LEADER_GRU = false             # feed-forward goal-conditioned leader
+FOLLOWER_GRU = true            # the follower must infer the recipe from the leader's behaviour over time
+USE_CNN = true                 # grid observations (needs the GPU: CNN updates are very slow on CPU)
+GAMMA = 0.99
+GAE_LAMBDA = 0.95
+CLIP_EPS = 0.2
+VF_COEF = 0.5
+ENT_COEF = 0.01                # annealed linearly to ENT_COEF_FINAL over training
+ENT_COEF_FINAL = 0.0
+MAX_GRAD_NORM = 0.5
+EPOCHS = 5
+MINIBATCHES = 8                # each minibatch holds N_ENVS / MINIBATCHES whole environment sequences
+VALUE_NORM = true
+
+[TRAIN]
+TOTAL_STEPS = 20000000         # environment steps per layout (rounded up to whole updates of N_ENVS x ROLLOUT_STEPS)
+ONLINE_LR = 0.0005
+ANNEAL_LR = false
+OBJECTIVES = 0                 # 0 -> 1 correct delivery per episode
+TEST_SAMPLE = false            # greedy test actions
+EVAL_EVERY = 25                # test every this many chunks (0: only at the end)
+USE_GPU = true
+USE_TENSORBOARD = true
+RESTART = false
+CHECKPOINT_DIR = ""            # with RESTART: directory with mappo.checkpoint, relative to the configuration's model directory or absolute
+DEBUG = false
+PRECOMP_FRAC = 0.5
+SEEDS = [20261205, 20261206, 20261207, 20261208, 20261209, 20261210, 20261211, 20261212, 20261213, 20261214]
+USE_SHELL = false
+DATA_DIR = ""
+TRACKER_DIR = ""
+LOGS_DIR = ""
+MODELS_DIR = ""
+TRAIN_THRESH = 1.1             # above 1: every seed is trained even if a recorded success rate exists
+
+[JAX]
+N_ENVS = 64
+ROLLOUT_STEPS = 128            # also the BPTT length of the recurrent follower
+UPDATES_PER_CHUNK = 10
+
+[ENV]
+LAYOUTS = ["grounded_coord_simple", "grounded_coord_ring"]
+EPISODE_STEPS = 400
+AGENT_VIEW_SIZE = 0            # radius of the agents' observation window, 0 for the full grid
+SHAPED_REWARD = 1.0            # weight of OvercookedV2's shaped rewards, going linearly to SHAPED_REWARD_FINAL ...
+SHAPED_REWARD_FINAL = 0.0
+SHAPED_REWARD_STEPS = 16000000  # ... over this many environment steps (a RESTART starts the schedule again)
+NEGATIVE_REWARDS = false       # -20 for delivering a wrong dish
+START_COOKING_INTERACTION = false
+RANDOM_AGENT_POSITIONS = true  # train from random start cells and directions (inside each agent's room), as the tests; false: the layout's start
+FIXED_TEST_POSITIONS = false   # true: test from the layout's start (only with RANDOM_AGENT_POSITIONS = false)

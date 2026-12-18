@@ -3,11 +3,11 @@
 # Submit a training job for a specific environment, agent kind and algorithm with GPU, time, QoS and partition settings for
 # the current supported host.
 #
-# Usage: bash scripts/slurm_train_launcher.sh --env {lb_foraging|pursuit} [--agent {optimal|legible}] [--algo {dqn|mappo}]
+# Usage: bash scripts/slurm_train_launcher.sh --env {lb_foraging|pursuit|overcooked} [--agent {optimal|legible}] [--algo {dqn|mappo}]
 #                                             [--jax] [--toml <toml>]
 # The options are those of run_train_dqn_slurm_conda.sh (see there; --option=value also works): --algo defaults to dqn,
 # --agent is required with dqn and optional with mappo (default optimal). With --jax the vectorised JAX trainers are used
-# (run_train_lb_vdn_{single,legible}_dqn_jax.py, run_train_pursuit_{single,legible}_vdn_dqn_jax.py, run_train_lb_mappo[_legible]_jax.py);
+# (run_train_lb_vdn_{single,legible}_dqn_jax.py, run_train_pursuit_{single,legible}_vdn_dqn_jax.py, run_train_{lb,pursuit,overcooked}_mappo[_legible]_jax.py);
 # without it, the NumPy ones. LB-Foraging and JAX Pursuit jobs run run_train_dqn_slurm_conda.sh (to which the options are
 # passed), NumPy Pursuit jobs run_train_pursuit_{single,legible}_vdn_slurm_conda.sh (which take no TOML). --toml is required
 # for LB-Foraging optimal DQN, with and without --jax.
@@ -19,6 +19,8 @@
 #   bash scripts/slurm_train_launcher.sh --env lb_foraging --agent legible --jax
 #   bash scripts/slurm_train_launcher.sh --env lb_foraging --algo mappo --jax --toml scripts/env_configs/lb_mappo_jax_slurm.toml
 #   bash scripts/slurm_train_launcher.sh --env lb_foraging --agent legible --algo mappo --jax
+#   bash scripts/slurm_train_launcher.sh --env pursuit --algo mappo --jax
+#   bash scripts/slurm_train_launcher.sh --env overcooked --agent legible --algo mappo --jax
 #   bash scripts/slurm_train_launcher.sh --env pursuit --agent optimal
 #   bash scripts/slurm_train_launcher.sh --env pursuit --agent legible
 #   bash scripts/slurm_train_launcher.sh --env pursuit --agent optimal --jax
@@ -26,7 +28,7 @@
 
 set -euo pipefail
 
-usage="Usage: $0 --env {lb_foraging|pursuit} [--agent {optimal|legible}] [--algo {dqn|mappo}] [--jax] [--toml <toml>]"
+usage="Usage: $0 --env {lb_foraging|pursuit|overcooked} [--agent {optimal|legible}] [--algo {dqn|mappo}] [--jax] [--toml <toml>]"
 env_name=""
 agent_type=""
 algo=dqn
@@ -100,15 +102,15 @@ case "$env_name:$agent_type:$algo:$variant" in
     fi
     job_options=("--job-name=$job_name")
     ;;
-  lb_foraging:optimal:mappo:jax)
+  lb_foraging:optimal:mappo:jax|pursuit:optimal:mappo:jax|overcooked:optimal:mappo:jax)
     job_script=run_train_dqn_slurm_conda.sh
-    job_options=("--job-name=train_lb_foraging_mappo_jax")
-    wrapper_args=(--env lb_foraging --agent optimal --algo mappo --jax)
+    job_options=("--job-name=train_${env_name}_mappo_jax")
+    wrapper_args=(--env "$env_name" --agent optimal --algo mappo --jax)
     ;;
-  lb_foraging:legible:mappo:jax)
+  lb_foraging:legible:mappo:jax|pursuit:legible:mappo:jax|overcooked:legible:mappo:jax)
     job_script=run_train_dqn_slurm_conda.sh
-    job_options=("--job-name=train_lb_foraging_mappo_legible_jax")
-    wrapper_args=(--env lb_foraging --agent legible --algo mappo --jax)
+    job_options=("--job-name=train_${env_name}_mappo_legible_jax")
+    wrapper_args=(--env "$env_name" --agent legible --algo mappo --jax)
     ;;
   pursuit:optimal:dqn:numpy) job_script=run_train_pursuit_single_vdn_slurm_conda.sh; job_options=(); wrapper_args=() ;;
   pursuit:legible:dqn:numpy) job_script=run_train_pursuit_legible_vdn_slurm_conda.sh; job_options=(); wrapper_args=() ;;
@@ -137,7 +139,7 @@ case "$host" in
   artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*)
     sbatch --gres=gpu:1 --time=5-00:00:00 --qos=gpu-long --partition=a6000 ${job_options[@]+"${job_options[@]}"} "$script_dir/$job_script" ${wrapper_args[@]+"${wrapper_args[@]}"}
     ;;
-  a0[1-7]|slurm|a0[1-7]-*|slurm-*)
+  a0[1-7]|slurm|slurm[0-9]|a0[1-7]-*|slurm-*|slurm[0-9]-*)
     sbatch --gres=gpu:1 --time=3-00:00:00 --qos=bear --partition=gaips_phd ${job_options[@]+"${job_options[@]}"} "$script_dir/$job_script" ${wrapper_args[@]+"${wrapper_args[@]}"}
     ;;
   *)

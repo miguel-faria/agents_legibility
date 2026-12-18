@@ -11,25 +11,26 @@
 
 # Run one of the TOML-configured DQN (or MAPPO) training launchers (as a Slurm job or directly).
 #
-# Usage: bash scripts/run_train_dqn_slurm_conda.sh --env {lb_foraging|pursuit} [--agent {optimal|legible}] [--algo {dqn|mappo}]
+# Usage: bash scripts/run_train_dqn_slurm_conda.sh --env {lb_foraging|pursuit|overcooked} [--agent {optimal|legible}] [--algo {dqn|mappo}]
 #                                                  [--jax] [--toml <toml>]
-#   --env    environment (required)
+#   --env    environment (required); overcooked only has MAPPO launchers
 #   --agent  kind of agent: optimal (task reward) or legible (legibility reward); required with --algo dqn, optional with
 #            --algo mappo (default optimal: the end-to-end baseline; legible: team with a legible leader)
 #   --algo   training algorithm: dqn (default) or mappo
-#   --jax    use the vectorised JAX versions of the environments and trainers (required by mappo and by pursuit)
+#   --jax    use the vectorised JAX versions of the environments and trainers (required by mappo, pursuit and overcooked)
 #   --toml   launcher configuration; without it, the default configuration of this host below is used (LB-Foraging optimal
 #            has no default on the cluster hosts: pass one of env_configs/lb_vdn_single_dqn[_jax]_slurm_s{8,10,15,20}.toml)
 # Options also take the --option=value form.
 #   --env lb_foraging --algo dqn [--jax] -> run_train_lb_vdn_{single,legible}_dqn[_jax].py
 #   --env lb_foraging --algo mappo --jax -> run_train_lb_mappo_jax.py (end-to-end MAPPO baseline), with --agent legible
 #                                           run_train_lb_mappo_legible_jax.py (needs its reference leader trained first)
+#   --env {pursuit|overcooked} --algo mappo --jax -> run_train_{pursuit|overcooked}_mappo[_legible]_jax.py (as above)
 #   --env pursuit --algo dqn --jax       -> run_train_pursuit_{single,legible}_vdn_dqn_jax.py (the NumPy Pursuit trainers have
 #                                           their own wrappers: run_train_pursuit_{single,legible}_vdn_slurm_conda.sh)
 
 date;hostname;pwd
 
-usage="Usage: $0 --env {lb_foraging|pursuit} [--agent {optimal|legible}] [--algo {dqn|mappo}] [--jax] [--toml <toml>]"
+usage="Usage: $0 --env {lb_foraging|pursuit|overcooked} [--agent {optimal|legible}] [--algo {dqn|mappo}] [--jax] [--toml <toml>]"
 env_name=""
 agent_type=""
 algo=dqn
@@ -105,6 +106,10 @@ case "$env_name:$agent_type:$algo:$variant" in
   lb_foraging:legible:mappo:jax) launcher=run_train_lb_mappo_legible_jax.py; cluster_config=lb_mappo_legible_jax_slurm.toml; local_config=lb_mappo_legible_jax_local.toml ;;
   pursuit:optimal:dqn:jax) launcher=run_train_pursuit_single_vdn_dqn_jax.py; cluster_config=pursuit_vdn_single_dqn_jax_slurm.toml; local_config=pursuit_vdn_single_dqn_jax_local.toml ;;
   pursuit:legible:dqn:jax) launcher=run_train_pursuit_legible_vdn_dqn_jax.py; cluster_config=pursuit_vdn_legible_dqn_jax_slurm.toml; local_config=pursuit_vdn_legible_dqn_jax_local.toml ;;
+  pursuit:optimal:mappo:jax) launcher=run_train_pursuit_mappo_jax.py; cluster_config=pursuit_mappo_jax_slurm.toml; local_config=pursuit_mappo_jax_local.toml ;;
+  pursuit:legible:mappo:jax) launcher=run_train_pursuit_mappo_legible_jax.py; cluster_config=pursuit_mappo_legible_jax_slurm.toml; local_config=pursuit_mappo_legible_jax_local.toml ;;
+  overcooked:optimal:mappo:jax) launcher=run_train_overcooked_mappo_jax.py; cluster_config=overcooked_mappo_jax_slurm.toml; local_config=overcooked_mappo_jax_local.toml ;;
+  overcooked:legible:mappo:jax) launcher=run_train_overcooked_mappo_legible_jax.py; cluster_config=overcooked_mappo_legible_jax_slurm.toml; local_config=overcooked_mappo_legible_jax_local.toml ;;
   *:*:mappo:numpy)
     echo "MAPPO is only implemented for the JAX environments: add --jax" >&2
     echo "$usage" >&2
@@ -131,7 +136,7 @@ fi
 
 host="$(hostname -s)"
 case "$host" in
-  artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*|a0[1-7]|slurm|a0[1-7]-*|slurm-*)
+  artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*|a0[1-7]|slurm|slurm[0-9]|a0[1-7]-*|slurm-*|slurm[0-9]-*)
     on_cluster=1
     ;;
   *)
@@ -169,7 +174,7 @@ else
 fi
 
 case "$host" in
-  a0[1-7]|slurm|a0[1-7]-*|slurm-*)
+  a0[1-7]|slurm|slurm[0-9]|a0[1-7]-*|slurm-*|slurm[0-9]-*)
     source "$conda_dir"/bin/activate agents_env
     ;;
   *)

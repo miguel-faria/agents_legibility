@@ -115,10 +115,11 @@ def foods_order(config):
 	return reversed(foods) if getattr(config, 'USE_HIGHER_CURRICULUM', False) else foods
 
 
-def run(config, build):
-	for n_foods_spawn in foods_order(config):
-		print('Launching training script for %d foods spawned' % n_foods_spawn)
-		command = build(config, n_foods_spawn)
+def run(config, build, items=foods_order, label='%s foods spawned'):
+	"""Run build(config, item) for every item of items(config): the numbers of foods spawned by default."""
+	for item in items(config):
+		print('Launching training script for ' + label % item)
+		command = build(config, item)
 		if not config.USE_SHELL:
 			command = shlex.split(command)
 
@@ -137,7 +138,8 @@ def run(config, build):
 		print('Finished training, took %.3f seconds' % (time.time() - start_time))
 
 
-def main(description='Launch LB-Foraging VDN DQN training from a TOML configuration.', load=load_config, build=build_command):
+def main(description='Launch LB-Foraging VDN DQN training from a TOML configuration.', load=load_config, build=build_command,
+         items=foods_order, label='%s foods spawned'):
 	parser = argparse.ArgumentParser(description=description)
 	parser.add_argument('--config', type=Path, required=True, help='Path to a .toml configuration file')
 	cli = parser.parse_args()
@@ -145,7 +147,7 @@ def main(description='Launch LB-Foraging VDN DQN training from a TOML configurat
 		config = load(cli.config)
 	except ValueError as exc:
 		parser.error(str(exc))
-	run(config, build)
+	run(config, build, items, label)
 
 
 if __name__ == '__main__':

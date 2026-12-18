@@ -50,7 +50,7 @@ if [ ! -f "$config" ]; then
 fi
 
 case "$host" in
-  a0[1-7]|slurm|a0[1-7]-*|slurm-*)
+  a0[1-7]|slurm|slurm[0-9]|a0[1-7]-*|slurm-*|slurm[0-9]-*)
     logs_dir="/cfs/home/u001669/research/agent_legibility/logs/lb-foraging"
     data_dir="/cfs/home/u001669/research/agent_legibility/data"
     models_dir="/cfs/home/u001669/research/agent_legibility/models"
@@ -72,7 +72,7 @@ case "$host" in
 esac
 
 case "$host" in
-  artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*|a0[1-7]|slurm|a0[1-7]-*|slurm-*)
+  artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*|a0[1-7]|slurm|slurm[0-9]|a0[1-7]-*|slurm-*|slurm[0-9]-*)
     on_cluster=1
     ;;
   *)
@@ -101,7 +101,7 @@ else
 fi
 
 case "$host" in
-  a0[1-7]|slurm|a0[1-7]-*|slurm-*)
+  a0[1-7]|slurm|slurm[0-9]|a0[1-7]-*|slurm-*|slurm[0-9]-*)
     source "$conda_dir"/bin/activate agents_env
     ;;
   *)

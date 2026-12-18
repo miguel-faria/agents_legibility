@@ -108,7 +108,7 @@ class PlayTests(unittest.TestCase):
 		          env.make_state([[4, 4], [4, 0]], [1, 1], [2, 2, 2], [True, True, True], 1, n_spawn=3)]
 		states = jax.tree_util.tree_map(lambda *xs: jnp.stack(xs), *states)
 		priorities = jnp.asarray([[0, 2, 1], [1, 0, 2]], jnp.int32)
-		play = evaluation.make_play(seq, AlwaysLoad(), 2)
+		play = evaluation.make_play(seq, AlwaysLoad())
 		records = jax.device_get(play(None, SeqState(env=states, objectives_done=jnp.zeros(2, jnp.int32)), priorities, jax.random.PRNGKey(0)))
 		run0, run1 = evaluation.summarize_run(records, 0), evaluation.summarize_run(records, 1)
 		self.assertEqual(run0['caught_foods'], 1)

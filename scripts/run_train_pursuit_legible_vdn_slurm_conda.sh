@@ -15,6 +15,28 @@
 #SBATCH --partition=a6000
 date;hostname;pwd
 
+host="$(hostname -s)"
+case "$host" in
+  a0[1-7]|slurm|slurm[0-9]|a0[1-7]-*|slurm-*|slurm[0-9]-*)
+    on_cluster=1
+    conda_env=agents_env
+    logs_dir="/cfs/home/u001669/research/agent_legibility/logs/pursuit"
+    data_dir="/cfs/home/u001669/research/agent_legibility/data"
+    models_dir="/cfs/home/u001669/research/agent_legibility/models"
+    ;;
+  artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*)
+    on_cluster=1
+    conda_env=drl_env
+    logs_dir="/mnt/scratch-artemis/miguelfaria/logs/pursuit"
+    data_dir="/mnt/data-artemis/miguelfaria/deep_rl/data"
+    models_dir="/mnt/data-artemis/miguelfaria/deep_rl/models"
+    ;;
+  *)
+    on_cluster=0
+    conda_env=drl_env
+    ;;
+esac
+
 if [ -n "${SLURM_JOB_ID:-}" ] ; then
   script_path=$(dirname "$(scontrol show job "$SLURM_JOB_ID" | awk -F= '/Command=/{print $2}' | head -n 1)")
 else
@@ -26,20 +48,16 @@ fi
 
 #module load python cuda
 export XLA_PYTHON_CLIENT_MEM_FRACTION=0.3
-if [ "$HOSTNAME" = "artemis" ] || [ "$HOSTNAME" = "poseidon" ] ; then
-  if [ -z "$CONDA_PREFIX_1" ] ; then
-    conda_dir="$CONDA_PREFIX"
-  else
-    conda_dir="$CONDA_PREFIX_1"
-  fi
+if [ "$on_cluster" = 1 ]; then
+  conda_dir="${CONDA_PREFIX_1:-${CONDA_PREFIX:-$CONDA_HOME}}"
 else
   conda_dir="$CONDA_HOME"
 fi
 
-source "$conda_dir"/bin/activate drl_env
-if [ "$HOSTNAME" = "artemis" ] || [ "$HOSTNAME" = "poseidon" ] || [ "$HOSTNAME" = "maia" ]  ; then
-  python "$script_path"/run_train_pursuit_legible_vdn_dqn.py --field-len 15 --hunters 2 --catch-reward 5 --prey-type greedy --batch-size 64 --buffer-size 10000 --iterations 50000 --episode-steps 800 --warmup 800 --limits 1 7 --eps-type linear --eps-decay 0.3 --start-eps 0.75 --legible-reward info --beta 0.9 --legibility-temp 0.1 --online-lr 0.00005 --train-thresh 0.96 --use-lower-curriculum --logs-dir /mnt/scratch-artemis/miguelfaria/logs/pursuit --models-dir /mnt/data-artemis/miguelfaria/deep_rl/models --data-dir /mnt/data-artemis/miguelfaria/deep_rl/data
-elif [ "$HOSTNAME" = "hera" ] ; then
+source "$conda_dir"/bin/activate "$conda_env"
+if [ "$on_cluster" = 1 ]; then
+  python "$script_path"/run_train_pursuit_legible_vdn_dqn.py --field-len 15 --hunters 2 --catch-reward 5 --prey-type greedy --batch-size 64 --buffer-size 10000 --iterations 50000 --episode-steps 800 --warmup 800 --limits 1 7 --eps-type linear --eps-decay 0.3 --start-eps 0.75 --legible-reward info --beta 0.9 --legibility-temp 0.1 --online-lr 0.00005 --train-thresh 0.96 --use-lower-curriculum --logs-dir "$logs_dir" --models-dir "$models_dir" --data-dir "$data_dir"
+elif [ "$host" = "hera" ]; then
   nohup python "$script_path"/run_train_pursuit_legible_vdn_dqn.py --field-len 10 --hunters 2 --prey-type idle --catch-reward 5 --batch-size 64 --buffer-size 5000 --iterations 15000 --episode-steps 1000 --warmup 1000 --limits 1 4 --eps-type linear --eps-decay 0.27 --legible-reward info --beta 0.8 --legibility-temp 0.1 --online-lr 0.00005 --use-higher-curriculum --logs-dir /mnt/data-hera1/miguelfaria/deep_rl/logs/pursuit --models-dir /mnt/data-hera1/miguelfaria/deep_rl/models --data-dir /mnt/data-hera1/miguelfaria/deep_rl/data
 else
   python "$script_path"/run_train_pursuit_legible_vdn_dqn.py --field-len 10 --hunters 2 --catch-reward 5 --prey-type random --batch-size 64 --buffer-size 5000 --iterations 50000 --episode-steps 800 --warmup 800 --limits 1 1 --eps-type linear --eps-decay 0.05 --start-eps 0.75 --legible-reward info --beta 0.95 --legibility-temp 0.1 --online-lr 0.0005 --train-thresh 0.96 --use-lower-curriculum --models-dir /mnt/d/Research/models/legibility

@@ -1,0 +1,26 @@
+# Pursuit collaboration tests of the end-to-end MAPPO pairs
+# bash scripts/run_test_mappo_collaboration_slurm.sh --env pursuit --toml scripts/test_configs/pursuit_mappo_collaboration_default.toml
+# The runs replay the configurations of the DQN tests on PursuitJax (run_test_pursuit_legible_collaboration.py --jax), so results
+# can be paired by test_nr.
+
+# Test configuration parameters
+[TEST]
+N_TESTS = 250              # Total number of test runs
+START_RUN = 0              # First run: 0 overwrites the results CSV, a later run appends to it
+TESTS_PER_JOB = 50         # Runs per chained Slurm job (all the runs of a job are played at once)
+GOAL_ACCESS = "leader"     # MAPPO variant: "leader" (baseline), "both" (follower also sees the target), "none" (lower bound) (optional, default "leader")
+LEADER_MODEL = "best"      # Leader models: "best" or a training seed, e.g. "20261205" (its latest run) (optional, default "best")
+FOLLOWER_MODEL = ""        # Follower models: "" for the leader's (self-play), "best" or another seed for cross-play (optional)
+LEGIBLE = false            # true: teams trained with a legible leader, results in "mappo_legible_*.csv" files (optional, default false, needs GOAL_ACCESS "leader")
+FOLLOWER_VARIANT = ""      # Mixed pairs: take the follower from a "baseline", "informed", "blind" or "legible" team, "" for the leader's team; results in
+                           # "*_F<variant>-<model>.csv" files. LEGIBLE = true with "baseline": legible leader, baseline follower (optional, default "")
+SAMPLE_ACTIONS = false     # true: sample the actions instead of taking the greedy ones, results in "*_sampled.csv" files (optional, default false)
+USE_GPU = true             # (optional, default true)
+
+# Environment parameters
+[ENV]
+FIELD_LEN = 10             # Field length (square field)
+N_PREYS = 4                # Preys at the start of each run (the MAPPO models of this number of preys are loaded)
+PREY_TYPE = "random"       # "idle", "greedy" or "random"
+N_CATCH = 2                # Hunters needed to catch a prey
+EPISODE_STEPS = 600        # Maximum number of steps of a run, as the DQN tests

@@ -28,7 +28,14 @@ if [ -z "$CONDA_PREFIX_1" ] ; then
 else
   conda_dir="$CONDA_PREFIX_1"
 fi
-source "$conda_dir"/bin/activate drl_env
+case "$(hostname -s)" in
+  a0[1-7]|slurm|slurm[0-9]|a0[1-7]-*|slurm-*|slurm[0-9]-*)
+    source "$conda_dir"/bin/activate agents_env
+    ;;
+  *)
+    source "$conda_dir"/bin/activate drl_env
+    ;;
+esac
 
 python "$script_path"/run_test_lb_single_dqn.py "$@"
 

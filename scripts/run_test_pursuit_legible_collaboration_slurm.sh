@@ -2,19 +2,38 @@
 
 # Usage: bash scripts/run_test_pursuit_legible_collaboration_slurm.sh [-n tests] [-m mode] [-s start run] [-j tests per job]
 #        [--preys N] [--hunters N] [--prey-type idle|random|greedy] [--field N] [--jax]
-# On artemis/poseidon/maia it submits one chained sbatch job per chunk of -j tests, elsewhere it runs all the tests locally.
+# On the cluster hosts (a0[1-7], slurm, slurm[0-9]; artemis, poseidon, dionysus, maia) it submits one chained sbatch job per chunk of -j tests, elsewhere it runs all the tests locally.
 
 date;hostname;pwd
 options=$(getopt -o n:,m:,s:,j: -l preys:,hunters:,prey-type:,field:,jax -- "$@") || exit 1
-if [ "$HOSTNAME" = "artemis" ] || [ "$HOSTNAME" = "poseidon" ] || [ "$HOSTNAME" = "maia" ] ; then
-  logs_dir="/mnt/scratch-artemis/miguelfaria/logs/pursuit"
-  data_dir="/mnt/data-artemis/miguelfaria/deep_rl/data"
-  models_dir="/mnt/data-artemis/miguelfaria/deep_rl/models"
-else
-  logs_dir="./logs"
-  data_dir="./data"
-  models_dir="./models"
-fi
+host="$(hostname -s)"
+case "$host" in
+  a0[1-7]|slurm|slurm[0-9]|a0[1-7]-*|slurm-*|slurm[0-9]-*)
+    on_cluster=1
+    conda_env=agents_env
+    logs_dir="/cfs/home/u001669/research/agent_legibility/logs/pursuit"
+    data_dir="/cfs/home/u001669/research/agent_legibility/data"
+    models_dir="/cfs/home/u001669/research/agent_legibility/models"
+    qos=cheetah
+    partition=gaips_phd
+    ;;
+  artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*)
+    on_cluster=1
+    conda_env=drl_env
+    logs_dir="/mnt/scratch-artemis/miguelfaria/logs/pursuit"
+    data_dir="/mnt/data-artemis/miguelfaria/deep_rl/data"
+    models_dir="/mnt/data-artemis/miguelfaria/deep_rl/models"
+    qos=gpu-short
+    partition=a6000
+    ;;
+  *)
+    on_cluster=0
+    conda_env=drl_env
+    logs_dir="./logs"
+    data_dir="./data"
+    models_dir="./models"
+    ;;
+esac
 
 eval set -- "$options"
 
@@ -82,18 +101,14 @@ fi
 
 #module load python cuda
 export XLA_PYTHON_CLIENT_MEM_FRACTION=0.25
-if [ "$HOSTNAME" = "artemis" ] || [ "$HOSTNAME" = "poseidon" ] ; then
-  if [ -z "$CONDA_PREFIX_1" ] ; then
-    conda_dir="$CONDA_PREFIX"
-  else
-    conda_dir="$CONDA_PREFIX_1"
-  fi
+if [ "$on_cluster" = 1 ]; then
+  conda_dir="${CONDA_PREFIX_1:-${CONDA_PREFIX:-$CONDA_HOME}}"
 else
   conda_dir="$CONDA_HOME"
 fi
 
-source "$conda_dir"/bin/activate drl_env
-if [ "$HOSTNAME" = "artemis" ] || [ "$HOSTNAME" = "poseidon" ] || [ "$HOSTNAME" = "maia" ] ; then
+source "$conda_dir"/bin/activate "$conda_env"
+if [ "$on_cluster" = 1 ]; then
   for (( job=1; job<=n_jobs; job++ )); do
     start_test=$(( start_run + (job - 1) * tests_job ))
     end_test=$(( start_test + tests_job ))
@@ -119,11 +134,11 @@ if [ "$HOSTNAME" = "artemis" ] || [ "$HOSTNAME" = "poseidon" ] || [ "$HOSTNAME" 
 # #SBATCH --gres=gpu:quadro6000:1
 #SBATCH --time=04:00:00
 #SBATCH --mem=8G
-#SBATCH --qos=gpu-short
+#SBATCH --qos=${qos}
 #SBATCH --output=job-%x-%j.out
-#SBATCH --partition=a6000
+#SBATCH --partition=${partition}
 #SBATCH --dependency=afterok:${job_id}
-source $conda_dir/bin/activate drl_env
+source $conda_dir/bin/activate ${conda_env}
 python ${script_path}/run_test_pursuit_legible_collaboration.py --tests ${end_test} --start-run ${start_test} --mode ${test_mode} --field-len ${field_len} --preys ${max_preys} --hunters ${n_hunters} --prey-type ${prey_type}${jax_flag} --logs-dir ${logs_dir} --models-dir ${models_dir} --data-dir ${data_dir}
 conda deactivate
 EOF
@@ -141,10 +156,10 @@ EOF
 # #SBATCH --gres=gpu:quadro6000:1
 #SBATCH --time=04:00:00
 #SBATCH --mem=8G
-#SBATCH --qos=gpu-short
+#SBATCH --qos=${qos}
 #SBATCH --output=job-%x-%j.out
-#SBATCH --partition=a6000
-source $conda_dir/bin/activate drl_env
+#SBATCH --partition=${partition}
+source $conda_dir/bin/activate ${conda_env}
 python ${script_path}/run_test_pursuit_legible_collaboration.py --tests ${end_test} --start-run ${start_test} --mode ${test_mode} --field-len ${field_len} --preys ${max_preys} --hunters ${n_hunters} --prey-type ${prey_type}${jax_flag} --logs-dir ${logs_dir} --models-dir ${models_dir} --data-dir ${data_dir}
 conda deactivate
 EOF

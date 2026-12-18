@@ -1,0 +1,26 @@
+# Overcooked collaboration tests of the end-to-end MAPPO pairs
+# bash scripts/run_test_mappo_collaboration_slurm.sh --env overcooked --toml scripts/test_configs/overcooked_mappo_collaboration_default.toml
+# Every pair plays the same recipes and start positions, so results can be paired by test_nr.
+
+# Test configuration parameters
+[TEST]
+N_TESTS = 250              # Total number of test runs
+START_RUN = 0              # First run: 0 overwrites the results CSV, a later run appends to it
+TESTS_PER_JOB = 50         # Runs per chained Slurm job (all the runs of a job are played at once)
+GOAL_ACCESS = "leader"     # MAPPO variant: "leader" (baseline), "both" (follower also sees the recipe), "none" (lower bound) (optional, default "leader")
+LEADER_MODEL = "best"      # Leader models: "best" or a training seed, e.g. "20261205" (its latest run) (optional, default "best")
+FOLLOWER_MODEL = ""        # Follower models: "" for the leader's (self-play), "best" or another seed for cross-play (optional)
+LEGIBLE = false            # true: teams trained with a legible leader, results in "mappo_legible_*.csv" files (optional, default false, needs GOAL_ACCESS "leader")
+FOLLOWER_VARIANT = ""      # Mixed pairs: take the follower from a "baseline", "informed", "blind" or "legible" team, "" for the leader's team; results in
+                           # "*_F<variant>-<model>.csv" files. LEGIBLE = true with "baseline": legible leader, baseline follower (optional, default "")
+SAMPLE_ACTIONS = false     # true: sample the actions instead of taking the greedy ones, results in "*_sampled.csv" files (optional, default false)
+USE_GPU = true             # (optional, default true)
+
+# Environment parameters
+[ENV]
+LAYOUT = "grounded_coord_ring"     # OvercookedV2 layout (two agents)
+AGENT_VIEW_SIZE = 0                # As in training, 0 for the full grid
+START_COOKING_INTERACTION = false  # As in training
+OBJECTIVES = 1                     # Correct deliveries of a successful run
+EPISODE_STEPS = 400                # Maximum number of steps of a run
+FIXED_POSITIONS = false            # true: start from the layout's positions, results in "*_fixed-start_*" files
