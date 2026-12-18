@@ -14,8 +14,8 @@ fulfilled by a subset of team members.
 
 | Path | Contents |
 |------|----------|
-| `src/dl_envs/` | Environments: `lb_foraging` (cooperative Level-Based Foraging), `lb_foraging_jax` (pure-JAX copy of the cooperative LB-Foraging env, usable with `vmap`/`lax.scan`), `pursuit` (predator–prey / pursuit-evasion), `pursuit_jax` (pure-JAX target pursuit env based on `TargetPursuitEnv` with its bugs fixed, usable with `vmap`/`lax.scan`; not compatible with NumPy pursuit models), `overcooked_v2_jax` (wrapper of JaxMARL's OvercookedV2 with recipes as goals, in the interface of the JAX envs), plus `toxic_waste` and `robot_warehouse` |
-| `src/dl_algos/` | JAX/Flax deep RL algorithms: `dqn.py` (DQN, double/dueling DQN), `single_model_madqn.py` (shared-model multi-agent DQN with optional VDN), `multi_model_madqn.py`, `q_networks.py`, `ppo.py`, `single_model_mappo.py`, `policy_networks.py` (also the recurrent actor and centralised critic of the JAX MAPPO baseline) |
+| `src/dl_envs/` | Environments: `lb_foraging` (cooperative Level-Based Foraging), `lb_foraging_jax` (pure-JAX copy of the cooperative LB-Foraging env, usable with `vmap`/`lax.scan`), `pursuit` (predator–prey / pursuit-evasion), `pursuit_jax` (pure-JAX target pursuit env based on `TargetPursuitEnv` with its bugs fixed, usable with `vmap`/`lax.scan`; not compatible with NumPy pursuit models), plus `toxic_waste` and `robot_warehouse` |
+| `src/dl_algos/` | JAX/Flax deep RL algorithms: `dqn.py` (DQN, double/dueling DQN), `single_model_madqn.py` (shared-model multi-agent DQN with optional VDN), `multi_model_madqn.py`, `q_networks.py` |
 | `src/dl_utilities/` | Replay buffers and helper utilities |
 | `src/utilities/tests/` | Code shared by the evaluation scripts in `tests/` (`legible_collaboration.py`: CLI options, setup, team composition, result files and parallel runs of the legible-collaboration tests; `dqn_play.py`: loading and querying DQN models, keyboard actions and LB food locations for the model tests and the interactive scripts) |
 | `src/agents/` | Agent wrappers, including theory-of-mind agents used when testing legible collaboration |
@@ -105,7 +105,6 @@ to `models/`, `logs/` and `data/performances/` in the repository root.
 | LB-Foraging | legible | DQN (`v1`, **`v2`**) | `python scripts/run_train_lb_vdn_legible_dqn.py --config <toml>`, version from `VERSION` | `train_lb_legible_dqn.py`, `_v2` |
 | LB-Foraging | optimal | DQN, vectorised JAX (`v2`, `v3`) | `python scripts/run_train_lb_vdn_single_dqn_jax.py --config <toml>`, version from `VERSION` | `train_lb_single_dqn_v2_jax.py`, `train_lb_single_dqn_v3_jax.py` |
 | LB-Foraging | legible | DQN, vectorised JAX (`v2`, `v3`) | `python scripts/run_train_lb_vdn_legible_dqn_jax.py --config <toml>`, version from `VERSION` | `train_lb_legible_dqn_jax.py`, `train_lb_legible_dqn_v3_jax.py` |
-| LB-Foraging | leader and follower trained together (baseline) | MAPPO, vectorised JAX | `python scripts/run_train_lb_mappo_jax.py --config <toml>` | `train_lb_mappo_jax.py` |
 | LB-Foraging | optimal | PPO | `python scripts/run_train_lb_single_ppo.py` | `train_lb_single_ppo.py` |
 | LB-Foraging | legible | PPO | `python scripts/run_train_lb_legible_ppo.py` | `train_lb_legible_ppo.py` |
 | LB-Foraging | optimal, centralized | DQN | `python scripts/run_train_lb_centralized_madqn.py` | `train_lb_centralized_madqn.py` |
@@ -118,7 +117,6 @@ to `models/`, `logs/` and `data/performances/` in the repository root.
 | Pursuit | optimal | PPO | `python scripts/run_train_pursuit_single_ppo.py` | `train_pursuit_single_ppo.py` |
 | Pursuit | legible | PPO | `python scripts/run_train_pursuit_legible_ppo.py` | `train_pursuit_legible_ppo.py` |
 | Pursuit | optimal, one network per agent | DQN | the trainer directly (no launcher) | `train_pursuit_dqn.py` |
-| Overcooked (prototype) | optimal | DQN, vectorised JAX (`OvercookedV2Jax`) | the trainer directly (no launcher) | `train_overcooked_single_dqn_jax.py` |
 | Toxic waste | centralized | DQN | `python scripts/run_train_toxic_waste_central_dqn.py` | `train_waste_centralized_dqn.py` |
 | SMAX (experimental) | optimal | DQN | the trainer directly (no launcher) | `train_smax_single_dqn.py` |
 | LB-Foraging, Pursuit | MAAL | DQN or PPO policy | `python scripts/maal_training.py {lb_foraging\|pursuit}` | `train_maal.py` |
@@ -253,12 +251,10 @@ and network settings (`ARCHITECTURE`, `USE_CNN`, `USE_DUELING`, which must match
 counterpart and keeps the legible settings of `lb_vdn_legible_dqn_jax_local.toml`; `tests/test_lb_jax_launchers.py` checks
 that the pairs stay in sync.
 
-Each trainer uses the same CLI (plus the options below) and `.model`/checkpoint formats as its NumPy counterpart, but
-keeps its models apart, in the NumPy directory name with a `_jax` suffix (after the `_fixed-obs` one):
-`models/lb_coop[_mixed]_{single,legible}[_vdn]_dqn[_fixed-obs]_jax/`. The legible JAX trainers read their optimal models
-from the JAX optimal directory, and `--jax` in the evaluation selects these models (see [Evaluation](#evaluation)). The
-best success rates go to separate JAX performance files: the NumPy file name with a `_jax` suffix (e.g.
-`train_performances_vdn_2a_jax.yaml`). The v3 trainers draw the target food uniformly at every reset, write
+Each trainer uses the same CLI (plus the options below), model paths and `.model`/checkpoint formats as its NumPy
+counterpart, so the models are interchangeable. The best success rates go to separate JAX performance files: the NumPy
+file name with a `_jax` suffix (e.g. `train_performances_vdn_2a_jax.yaml`), so the JAX and NumPy trainers do not skip each
+other's configurations. The v3 trainers draw the target food uniformly at every reset, write
 `all_foods_single_model.model` and record a single success rate per configuration in
 `train_[legible_]performances..._all_foods_jax.yaml`. The shared code is in `lb_jax_common.py` and `lb_jax_legible_common.py`.
 
@@ -285,8 +281,8 @@ tests run in parallel. Extra options: `--n-envs`, `--chunk-steps`, `--grad-steps
   rate included) is the total of completed episodes so far and `control/episodes_in_chunk` the episodes finished in the
   last chunk.
 - `legacy` observations are identical to `FoodCOOPLBForaging`, including the quirks of its encoding. `fixed` matches
-  `FoodCOOPLBForaging(obs_layout='fixed')`, so its models work like those of `train_lb_single_dqn_v2.py --obs-layout fixed`
-  (stored under `_fixed-obs_jax` instead of `_fixed-obs`).
+  `FoodCOOPLBForaging(obs_layout='fixed')`, so its models are interchangeable with `train_lb_single_dqn_v2.py --obs-layout fixed`
+  (both use the `_fixed-obs` paths).
 - `--buffer-smart-add` replaces random samples once the buffer is full (`--buffer-method weighted` is not implemented).
 - `train_lb_single_dqn_v3_jax.py` does not accept v3's unused cycle options. With `--improve-trained-model` it continues
   from the best `all_foods` model (v3 stops with a `NameError`: it builds a per-location file name from an undefined
@@ -328,75 +324,9 @@ For one food, the launcher retains the original `log` epsilon schedule with deca
 to `models/lb_coop[_mixed]_legible_vdn_dqn/<F>x<F>-field/2-agents/<N>-foods_2-food-level/{<timestamp>,best}/` and
 performances to `data/performances/lb_foraging/train_legible_vdn_performances_2a[_mixed].yaml`.
 
-The vectorised JAX legible trainers (`scripts/run_train_lb_vdn_legible_dqn_jax.py`, see above) save to
-`models/lb_coop[_mixed]_legible_vdn_dqn_jax/...`, load the optimal models from `models/lb_coop[_mixed]_single_vdn_dqn_jax/...`
-(train them with the JAX optimal launcher first) and use their own performance files:
-`train_legible_vdn_performances_2a[_mixed][_all_foods]_jax.yaml` (`_all_foods` for `VERSION = "v3"`).
-
-### 3. End-to-end MAPPO baseline (JAX)
-
-`src/trainers/train_lb_mappo_jax.py` trains a leader and a follower together with MAPPO, on the shared task reward only: no
-legibility reward and no hand-coded goal inference. It is the baseline that asks whether the agents learn to signal and read
-the target by themselves. It runs on the pure-JAX environment (`n_envs` environments with `vmap`, `lax.scan` rollouts).
-
-| Component | Sees the target | Network |
-|---|---|---|
-| Leader actor (agent 0) | yes: the environment's observation (target layer of the grid, target position of the vector) | feed-forward by default (`--leader-gru` for a GRU) |
-| Follower actors (agents 1..n-1, shared parameters) | no: the same observation with the target layer zeroed / target position masked and the foods in index order | GRU (`--gru-size`, default 128; `--no-follower-gru` for feed-forward) |
-| Centralised critic (training only) | yes: all agents' goal-aware observations, one-hot target, elapsed fraction of the episode, fraction of objectives done | feed-forward |
-
-No parameters are shared between leader, follower and critic. `--goal-access` selects the variant (`GOAL_ACCESS` in the TOML):
-
-- `leader`: the baseline.
-- `both`: the follower also sees the target. This is MAPPO's full-information ceiling (comparable to the oracle follower) and
-  the sanity check that MAPPO can solve the task at all.
-- `none`: no actor sees the target (lower bound).
-
-Episodes follow the legible-collaboration evaluation:
-
-- `--n-foods-spawn` foods are spawned and the target is drawn among them.
-- When the target is picked, a new one is drawn among the foods left (the follower has to notice the change).
-- The episode succeeds after `--objectives` targets (default: foods spawned - 1, as in the evaluation). It fails when it times
-  out: `--steps-episode` covers the whole episode.
-
-Training details:
-
-- **Rollouts and updates.** Each update is a rollout of `--rollout-steps` steps per environment, followed by `--epochs` epochs
-  of `--minibatches` minibatches. Each minibatch holds whole environment sequences, so the follower's GRU trains with BPTT
-  over the rollout.
-- **Values.** GAE with `--gamma` and `--gae-lambda`. Timeouts are terminal, since the critic sees the elapsed time. Critic
-  targets are normalised with running statistics (`--no-value-norm` turns this off).
-- **Optimiser.** Clipped PPO (`--clip-eps`) with the entropy bonus annealed linearly from `--ent-coef` to `--ent-coef-final`.
-  Adam with global gradient clipping (`--max-grad-norm`), optionally `--anneal-lr`.
-- **Budget.** Training runs `--total-steps` environment steps, rounded up to whole updates. Logs go out every
-  `--updates-per-chunk` updates, and `--eval-every` chunks adds a test.
-- **Tests.** Each seed is tested on 100 episodes with greedy actions (`--test-sample` samples them instead).
-
-`--architecture` (and `--critic-architecture`) take the layers from `q_network_architectures.yaml`. With `--cnn`, the
-networks use its convolutions on the grid observations. The launcher runs the trainer once per number of foods in `LIMITS`:
-
-```bash
-python scripts/run_train_lb_mappo_jax.py --config scripts/env_configs/lb_mappo_jax_local.toml   # full run on a local GPU: as the cluster config, 1 seed, 1-8 foods (~2 h each on an RTX 4060)
-python scripts/run_train_lb_mappo_jax.py --config scripts/env_configs/lb_mappo_jax_slurm.toml   # 8x8, 6 foods, CNN, 10 seeds
-```
-
-Models go to `models/lb_coop[_mixed]_mappo[_informed|_blind]_jax[_fixed-obs]/<F>x<F>-field/<N>-agents/<n>-foods_<L>-food-level/`
-(`_informed` for `both`, `_blind` for `none`): every seed's run in `<seed>/<timestamp>/`, the best one in `best/`. Each
-directory holds:
-
-- `mappo_{leader,follower,critic}.model`: inference parameters (flax msgpack);
-- `mappo_config.yaml`: everything needed to rebuild the networks, including the seed;
-- `mappo.checkpoint`: parameters, optimiser state and value normalisation. `TRAIN.RESTART` with `CHECKPOINT_DIR` (`--restart
-  --restart-info <dir>`) continues from it; the environments, RNG and update counter start afresh.
-
-Best test success rates are recorded in
-`data/performances/lb_foraging/train_performances_mappo[_informed|_blind]_<N>a[_mixed][_fixed-obs]_jax.yaml`.
-The Slurm TOML sets `TRAIN_THRESH = 1.1`, so every seed trains even when a success rate is already recorded. All seeds' models
-are kept for self-play and cross-play.
-
-The convolutional updates are slow on CPU (XLA runs the convolutions inside the jitted epoch and minibatch loops on one
-thread). Train CNN models on a GPU; vector observations (`USE_CNN = false`, with `OBS_LAYOUT = "fixed"`) are fast on CPU.
-The legible-collaboration evaluation does not load the MAPPO models yet.
+The vectorised JAX legible trainers (`scripts/run_train_lb_vdn_legible_dqn_jax.py`, see above) use the same directories,
+but their own performance files: `train_legible_vdn_performances_2a[_mixed][_all_foods]_jax.yaml` (`_all_foods` for
+`VERSION = "v3"`).
 
 ## Training in Pursuit
 
@@ -464,74 +394,22 @@ and performances to `data/performances/pursuit/train[_legible]_performances_<pre
 trainer loads the optimal model from `pursuit_single[_vdn]_dqn_jax/.../best/` (`--use-opt-vdn` picks the VDN one) and
 exits if it is missing.
 
-## Training in Overcooked (prototype)
-
-`src/trainers/train_overcooked_single_dqn_jax.py` trains optimal models in JaxMARL's OvercookedV2 (`pip install --no-deps
-jaxmarl==0.2.0`, its other dependencies are already in `drl_env`) through `OvercookedV2Jax` (`src/dl_envs/overcooked_v2_jax/`),
-with the vectorised loop of the LB-Foraging JAX trainers (shared code in `src/trainers/overcooked_jax_common.py`). There is no
-launcher or legible trainer yet. The goal of an episode is the recipe (an index into the layout's possible recipes); an episode
-succeeds at the first correct delivery and times out after `--steps-episode` steps.
-
-- `--recipes I [J ...]` (default: every recipe of the layout) trains one model per recipe, `--all-recipes` one model with a
-  uniformly random recipe at each reset;
-- `--layout` is any OvercookedV2 layout (the grounded-coordination ones, e.g. `grounded_coord_simple`, have two recipes and
-  recipe indicators); `--agent-view-size K` limits the observations to a window, `--informed-agents` zeroes the recipe layers
-  of the other agents (optimal models should be trained with every agent informed, as the legibility reward shows the recipe to
-  all of them);
-- the agents' reward is the delivery reward plus a weight times OvercookedV2's shaped rewards (pot placements, plate and dish
-  pickups). The weight starts at `--shaped-reward` (default 1; 0 for the sparse delivery reward only) and goes linearly to
-  `--shaped-reward-final` over `--shaped-reward-steps` environment steps, then stays there (default: constant). The replay buffer
-  keeps the delivery and shaped rewards apart and applies the current weight to every sampled transition. Fading the weight to 0
-  removes the incentive to farm shaped rewards instead of delivering (a delivery ends the episode). The logs' "mean env return"
-  is the delivery reward alone, and the tests weigh the shaped rewards with the final weight;
-- `--negative-rewards`,
-  `--start-cooking-interaction` and `--random-agent-positions` (in training and tests) are OvercookedV2's options;
-- the tests start from random agent positions and directions (inside each agent's room): OvercookedV2 and the greedy test
-  policy are deterministic, so from the layout's fixed start all tests would be the same episode. `--fixed-test-positions`
-  tests from the layout's start instead (ignored with `--random-agent-positions`);
-- the tests follow the greedy policy, or with `--test-eps E` an epsilon-greedy one (one exploration draw per test episode and
-  step, for both agents). A greedy policy can get stuck in loops or with the agents blocking each other, which a little noise
-  breaks; with `--test-eps` the epsilon-greedy success rate picks the best model and is recorded in the performance file, and
-  the greedy success rate is logged too;
-- `--cnn` uses a CNN over the channels-last grid (choose an architecture whose pooling layers fit the grid, the trainer
-  refuses one that does not), otherwise an MLP over the flattened grid. The other flags are those of the Pursuit JAX trainers.
-
-```bash
-PYTHONPATH=$PWD/src python src/trainers/train_overcooked_single_dqn_jax.py --layout grounded_coord_simple --architecture v3 --cnn --vdn --ddqn \
-    --dueling --gamma 0.99 --buffer 100000 --batch 128 --train-freq 1 --target-freq 10 --tau 0.1 --alpha 0.0005 --iterations 5000 \
-    --shaped-reward 1 --shaped-reward-final 0 --shaped-reward-steps 500000 --random-agent-positions --test-eps 0.05 --warmup-steps 5000 --n-envs 32 --chunk-steps 500 --eps-type linear --eps-steps 1000000 --eps-decay 0.75 --gpu
-```
-
-Models go to `models/overcooked_single[_vdn]_dqn_jax/<layout>[_view<K>]/<N>-agents/{<seed>/<timestamp>,best}/<recipe-<i>|all-recipes>_single_model.model`
-and performances to `data/performances/overcooked/train_performances[_vdn]_jax.yaml` (`<layout>[_view<K>]` -> `<N>-agents` ->
-`<recipe-<i>|all-recipes>`).
-
 ## Running on a Slurm cluster
 
-The TOML-configured DQN and MAPPO launchers share one Slurm wrapper, `scripts/run_train_dqn_slurm_conda.sh`, whose inputs are
-all named options (also accepted as `--option=value`):
+The TOML-configured DQN launchers share one Slurm wrapper, `scripts/run_train_dqn_slurm_conda.sh`:
 
 ```bash
-bash scripts/run_train_dqn_slurm_conda.sh --env {lb_foraging|pursuit} [--agent {optimal|legible}] [--algo {dqn|mappo}] [--jax] [--toml <toml>]
+bash scripts/run_train_dqn_slurm_conda.sh {lb_foraging|pursuit} {optimal|legible} [jax] [<toml>]
 ```
 
-| Option | Meaning |
-|--------|---------|
-| `--env` | Environment (required) |
-| `--agent` | Kind of agent: `optimal` (task reward) or `legible` (legibility reward); required with `--algo dqn`, optional with `--algo mappo` (only `optimal`) |
-| `--algo` | Training algorithm: `dqn` (default) or `mappo` (`--env lb_foraging --jax` only) |
-| `--jax` | Use the vectorised JAX environments and trainers |
-| `--toml` | Launcher configuration; without it, the host's default below |
-
-| Options | Launcher | Default TOML on cluster hosts | Default TOML elsewhere |
+| Arguments | Launcher | Default TOML on cluster hosts | Default TOML elsewhere |
 |-----------|----------|-------------------------------|------------------------|
-| `--env lb_foraging --agent optimal` | `run_train_lb_vdn_single_dqn.py` | none: pass `lb_vdn_single_dqn_slurm_s{8,10,15,20}.toml` | `lb_vdn_single_dqn.toml` |
-| `--env lb_foraging --agent legible` | `run_train_lb_vdn_legible_dqn.py` | `lb_vdn_legible_dqn_slurm.toml` | `lb_vdn_legible_dqn_local.toml` |
-| `--env lb_foraging --agent optimal --jax` | `run_train_lb_vdn_single_dqn_jax.py` | none: pass `lb_vdn_single_dqn_jax_slurm_s8.toml` | `lb_vdn_single_dqn_jax.toml` |
-| `--env lb_foraging --agent legible --jax` | `run_train_lb_vdn_legible_dqn_jax.py` | `lb_vdn_legible_dqn_jax_slurm.toml` | `lb_vdn_legible_dqn_jax_local.toml` |
-| `--env lb_foraging --algo mappo --jax` | `run_train_lb_mappo_jax.py` | `lb_mappo_jax_slurm.toml` | `lb_mappo_jax_local.toml` |
-| `--env pursuit --agent optimal --jax` | `run_train_pursuit_single_vdn_dqn_jax.py` | `pursuit_vdn_single_dqn_jax_slurm.toml` | `pursuit_vdn_single_dqn_jax_local.toml` |
-| `--env pursuit --agent legible --jax` | `run_train_pursuit_legible_vdn_dqn_jax.py` | `pursuit_vdn_legible_dqn_jax_slurm.toml` | `pursuit_vdn_legible_dqn_jax_local.toml` |
+| `lb_foraging optimal` | `run_train_lb_vdn_single_dqn.py` | none: pass `lb_vdn_single_dqn_slurm_s{8,10,15,20}.toml` | `lb_vdn_single_dqn.toml` |
+| `lb_foraging legible` | `run_train_lb_vdn_legible_dqn.py` | `lb_vdn_legible_dqn_slurm.toml` | `lb_vdn_legible_dqn_local.toml` |
+| `lb_foraging optimal jax` | `run_train_lb_vdn_single_dqn_jax.py` | none: pass `lb_vdn_single_dqn_jax_slurm_s8.toml` | `lb_vdn_single_dqn_jax.toml` |
+| `lb_foraging legible jax` | `run_train_lb_vdn_legible_dqn_jax.py` | `lb_vdn_legible_dqn_jax_slurm.toml` | `lb_vdn_legible_dqn_jax_local.toml` |
+| `pursuit optimal jax` | `run_train_pursuit_single_vdn_dqn_jax.py` | `pursuit_vdn_single_dqn_jax_slurm.toml` | `pursuit_vdn_single_dqn_jax_local.toml` |
+| `pursuit legible jax` | `run_train_pursuit_legible_vdn_dqn_jax.py` | `pursuit_vdn_legible_dqn_jax_slurm.toml` | `pursuit_vdn_legible_dqn_jax_local.toml` |
 
 The default files are in `scripts/env_configs/`. The NumPy Pursuit trainers have their own wrappers,
 `scripts/run_train_pursuit_{single,legible}_vdn_slurm_conda.sh`, which hold their launcher options inline, one command
@@ -539,23 +417,22 @@ per host.
 
 Adapt the `#SBATCH` header (partition, QoS, GPU type, time, mail address), the environment name and the host-specific
 paths (`--models-dir`, `--data-dir`, `--logs-dir` in the NumPy Pursuit wrappers, `MODELS_DIR`, `DATA_DIR`, `LOGS_DIR` in
-the TOML files), then submit with `sbatch scripts/run_train_dqn_slurm_conda.sh <options>` or
+the TOML files), then submit with `sbatch scripts/run_train_dqn_slurm_conda.sh <arguments>` or
 `sbatch scripts/run_train_pursuit_{single,legible}_vdn_slurm_conda.sh`.
 
-On supported hosts, `bash scripts/slurm_train_launcher.sh` takes the same options, selects the wrapper, applies the
-host-specific GPU, time, QoS and partition settings (and the job name, for `run_train_dqn_slurm_conda.sh`) and submits it,
-passing the options on. Without `--jax` it uses the NumPy trainers: NumPy Pursuit jobs run
-`run_train_pursuit_{single,legible}_vdn_slurm_conda.sh`, which take no `--toml`. A missing TOML file is reported before submitting:
+On supported hosts, `bash scripts/slurm_train_launcher.sh {lb_foraging|pursuit} {optimal|legible} [jax] [<toml>]` selects the
+wrapper, applies the host-specific GPU, time, QoS and partition settings (and the job name, for
+`run_train_dqn_slurm_conda.sh`) and passes any further arguments to the wrapper. With `jax` as the third argument it uses
+the vectorised JAX trainers, otherwise the NumPy ones; `jax` is only recognised in that position:
 
 ```bash
-bash scripts/slurm_train_launcher.sh --env lb_foraging --agent optimal --toml scripts/env_configs/lb_vdn_single_dqn_slurm_s8.toml
-bash scripts/slurm_train_launcher.sh --env lb_foraging --agent legible
-bash scripts/slurm_train_launcher.sh --env lb_foraging --agent optimal --jax --toml scripts/env_configs/lb_vdn_single_dqn_jax_slurm_s8.toml
-bash scripts/slurm_train_launcher.sh --env lb_foraging --agent legible --jax
-bash scripts/slurm_train_launcher.sh --env lb_foraging --algo mappo --jax --toml scripts/env_configs/lb_mappo_jax_slurm.toml
-bash scripts/slurm_train_launcher.sh --env pursuit --agent optimal
-bash scripts/slurm_train_launcher.sh --env pursuit --agent optimal --jax
-bash scripts/slurm_train_launcher.sh --env pursuit --agent legible --jax
+bash scripts/slurm_train_launcher.sh lb_foraging optimal scripts/env_configs/lb_vdn_single_dqn_slurm_s8.toml
+bash scripts/slurm_train_launcher.sh lb_foraging legible
+bash scripts/slurm_train_launcher.sh lb_foraging optimal jax scripts/env_configs/lb_vdn_single_dqn_jax_slurm_s8.toml
+bash scripts/slurm_train_launcher.sh lb_foraging legible jax
+bash scripts/slurm_train_launcher.sh pursuit optimal
+bash scripts/slurm_train_launcher.sh pursuit optimal jax
+bash scripts/slurm_train_launcher.sh pursuit legible jax
 ```
 
 ## Evaluation
@@ -563,30 +440,11 @@ bash scripts/slurm_train_launcher.sh --env pursuit --agent legible --jax
 After training, `scripts/run_test_lb_legible_collaboration.py` and `scripts/run_test_pursuit_legible_collaboration.py`
 evaluate teams that mix optimal and legible agents with theory-of-mind teammates (`tests/test_{lb,pursuit}_legible_collaboration.py`,
 whose shared code is in `src/utilities/tests/legible_collaboration.py`). Their wrappers
-`scripts/run_test_{lb,pursuit}_legible_collaboration_slurm.sh` split the runs into chained Slurm jobs on the
-cluster hosts and run them all locally elsewhere. The LB one requires `--toml <file>`, a TOML file
-(e.g. `scripts/test_configs/lb_legible_collaboration_default.toml`) with a `[TEST]` table (`N_TESTS`, `MODE`, `START_RUN`,
-`TESTS_PER_JOB`, and the optional `JAX = true|false` for the JAX-trained models and `ORACLE = true|false` for the oracle follower) and an `[ENV]` table (`FIELD_LEN`, `MAX_FOODS`, `SPAWN_FOODS`); copy it per team mode or field, e.g.
-`bash scripts/run_test_lb_legible_collaboration_slurm.sh --toml scripts/test_configs/my_mode0.toml`. With `--mappo` it evaluates
-the MAPPO pairs instead (see below), with a TOML of the MAPPO schema (`scripts/test_configs/lb_mappo_collaboration_default.toml`).
-The Pursuit one takes
-`-j` tests per job and other getopt flags. `scripts/run_test_lb_single_dqn.py --test-mode {full|single_food}`
+`scripts/run_test_{lb,pursuit}_legible_collaboration_slurm.sh` split the runs into chained Slurm jobs of `-j` tests on the
+cluster hosts and run them all locally elsewhere. `scripts/run_test_lb_single_dqn.py --test-mode {full|single_food}`
 (Slurm wrapper `scripts/run_test_lb_single_dqn_slurm.sh`) evaluates the optimal LB-Foraging models, or the legible ones with
 `--legible` (results named `test_lb_foraging_legible_*`). Use `--help` for the
 available test modes and options.
-
-**MAPPO pairs.** `tests/test_lb_mappo_collaboration.py` (launcher `scripts/run_test_lb_mappo_collaboration.py`, Slurm
-`run_test_lb_legible_collaboration_slurm.sh --toml <toml> --mappo`) evaluates the leader/follower pairs of `train_lb_mappo_jax.py`
-on the configurations of the DQN tests: run `n` resets the NumPy environment with the same seed and draws the same foods, starting
-target and target sequence, so results pair with the DQN ones by `test_nr`. The state is mirrored into `LBForagingJax` and all
-runs are played at once with greedy actions (`--sample-actions` samples them), without deadlock handling; a run succeeds after
-`spawned - 1` targets. The TOML's `[TEST]` table has `N_TESTS`, `START_RUN`, `TESTS_PER_JOB` and the optional `GOAL_ACCESS`
-(`leader|both|none`), `LEADER_MODEL` and `FOLLOWER_MODEL` (`best`, or a training seed whose latest run is used; a different
-follower seed gives cross-play) and `SAMPLE_ACTIONS`; the model settings must match the test's (field, agents, food level,
-observation layout, checked from `mappo_config.yaml`; models are loaded for `SPAWN_FOODS` foods). Results go to
-`data/performances/lb_foraging/mappo[_informed|_blind]_field_<F>-<F>_foods-<n>_agents-<N>[_fixed-obs]_L<leader>_F<follower>[_sampled].csv`
-with columns `num_steps`, `success`, `num_caught_foods`, `num_wrong_foods` (non-target foods picked), `food_steps`, and the
-follower's mean distance to the current target (`follower_target_dist`) and to the leader (`follower_leader_dist`, shadowing).
 
 Results go to `data/performances/<scenario>/test_mode-<m>_...csv`, one row per test run. For each objective, `pred_steps` is
 the number of steps until the followers predict it without another mistake, and `pred_errors` is the number of steps in which a
@@ -595,18 +453,10 @@ objectives. The other columns are `num_steps`, `num_caught_foods` (preys for Pur
 `num_deadlocks`. The log file has, for each run, a record with its starting state and the joint action sent at every step. With `--paralell`, the runs execute in a pool of
 spawned processes, on CPU, each loading its own models and appending to the same log file. Models from the JAX trainers:
 
-- LB-Foraging: `--jax` (`USE_JAX` in the launcher, `JAX = true` in the Slurm wrapper's TOML) evaluates the models in
-  `models/lb_coop_{single,legible}[_vdn]_dqn[_fixed-obs]_jax/` instead of the NumPy ones, still in the NumPy env (the
-  models are compatible). Results and logs get a `_jax` suffix, so the JAX and NumPy teams of the same mode can be compared.
+- LB-Foraging: the per-location models of the v2 and JAX v2 trainers share paths and formats, so they need no option.
   `--version v3` evaluates the location-agnostic `all_foods` models of the v3 trainers (`VERSION` in the launcher). The
   ToM follower then acts on, and infers the target from, observations built for each candidate food: its own
-  observation would reveal the leader's target to a location-agnostic model. Results get a `_v3` suffix (`_v3_jax` with `--jax`).
-- LB-Foraging oracle (upper bound): `--oracle` (`ORACLE` in the launcher, `ORACLE = true` in the Slurm wrapper's TOML) tells the
-  follower the leader's true target instead of letting it infer it. The follower still acts with the goal models of `--mode`
-  (optimal in modes 0 and 2), so `--mode 0 --oracle` is the team without uncertainty about the goal, the reference for how much
-  of the optimal team's gap a legible leader closes, and `--mode 2 --oracle` shows the cost of the legible leader's detours when
-  no inference is needed. `pred_steps` and `pred_errors` are always 0. It combines with `--jax`, `--version v3` and
-  `--obs-layout`; results and logs get an `_oracle` suffix (after the others, e.g. `_jax_oracle`).
+  observation would reveal the leader's target to a location-agnostic model. Results get a `_v3` suffix.
 - Pursuit: `--jax` (`USE_JAX` in the launcher) evaluates the models in `models/pursuit_{single,legible}[_vdn]_dqn_jax/` in
   the `PursuitJax` environment, with the ToM samples taken from `goal_obs`. Results get a `_jax` suffix. It needs CNN
   models (`--cnn`), since vector observations change size with the number of preys, and has no renderer (the env state
