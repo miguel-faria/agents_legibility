@@ -139,11 +139,11 @@ class PursuitJaxLauncherTests(unittest.TestCase):
 					run.assert_not_called()
 
 	def test_wrappers_use_the_launchers_and_configs(self):
-		# run_train_dqn_slurm_conda.sh maps pursuit {optimal|legible} jax to the launcher and its slurm/local configs
+		# run_train_dqn_slurm_conda.sh maps --env pursuit --agent {optimal|legible} --algo dqn --jax to the launcher and its slurm/local configs
 		wrapper = (ROOT / 'scripts' / 'run_train_dqn_slurm_conda.sh').read_text(encoding='utf-8')
 		for kind, agent_type in (('single', 'optimal'), ('legible', 'legible')):
 			with self.subTest(kind=kind):
-				self.assertIn('pursuit:%s:jax) launcher=run_train_pursuit_%s_vdn_dqn_jax.py; cluster_config=pursuit_vdn_%s_dqn_jax_slurm.toml; '
+				self.assertIn('pursuit:%s:dqn:jax) launcher=run_train_pursuit_%s_vdn_dqn_jax.py; cluster_config=pursuit_vdn_%s_dqn_jax_slurm.toml; '
 							  'local_config=pursuit_vdn_%s_dqn_jax_local.toml ;;' % (agent_type, kind, kind, kind), wrapper)
 				for place in ('local', 'slurm'):
 					self.assertTrue(CONFIGS[kind, place].is_file())

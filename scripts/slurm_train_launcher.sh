@@ -1,74 +1,138 @@
 #!/bin/bash
 
-# Submit a training job for a specific environment and agent type with GPU, time, QoS and partition settings for the
-# current supported host.
+# Submit a training job for a specific environment, agent kind and algorithm with GPU, time, QoS and partition settings for
+# the current supported host.
 #
-# Usage: bash scripts/slurm_train_launcher.sh {lb_foraging|pursuit} {optimal|legible} [jax] [wrapper arguments]
-# With jax as the third argument the vectorised JAX trainers are used (run_train_lb_vdn_{single,legible}_dqn_jax.py,
-# run_train_pursuit_{single,legible}_vdn_dqn_jax.py); without it, the NumPy ones. LB-Foraging and JAX Pursuit jobs run
-# run_train_dqn_slurm_conda.sh, NumPy Pursuit jobs run_train_pursuit_{single,legible}_vdn_slurm_conda.sh.
-# Extra arguments are passed to the wrapper (for LB-Foraging and JAX pursuit: the TOML configuration; required for
-# LB-Foraging optimal, with and without jax).
+# Usage: bash scripts/slurm_train_launcher.sh --env {lb_foraging|pursuit} [--agent {optimal|legible}] [--algo {dqn|mappo}]
+#                                             [--jax] [--toml <toml>]
+# The options are those of run_train_dqn_slurm_conda.sh (see there; --option=value also works): --algo defaults to dqn,
+# --agent is required with dqn and optional with mappo (optimal only). With --jax the vectorised JAX trainers are used
+# (run_train_lb_vdn_{single,legible}_dqn_jax.py, run_train_pursuit_{single,legible}_vdn_dqn_jax.py, run_train_lb_mappo_jax.py);
+# without it, the NumPy ones. LB-Foraging and JAX Pursuit jobs run run_train_dqn_slurm_conda.sh (to which the options are
+# passed), NumPy Pursuit jobs run_train_pursuit_{single,legible}_vdn_slurm_conda.sh (which take no TOML). --toml is required
+# for LB-Foraging optimal DQN, with and without --jax.
 #
 # Examples (from the repository root):
-#   bash scripts/slurm_train_launcher.sh lb_foraging optimal scripts/env_configs/lb_vdn_single_dqn_slurm_s8.toml
-#   bash scripts/slurm_train_launcher.sh lb_foraging legible
-#   bash scripts/slurm_train_launcher.sh lb_foraging optimal jax scripts/env_configs/lb_vdn_single_dqn_jax_slurm_s8.toml
-#   bash scripts/slurm_train_launcher.sh lb_foraging legible jax
-#   bash scripts/slurm_train_launcher.sh pursuit optimal
-#   bash scripts/slurm_train_launcher.sh pursuit legible
-#   bash scripts/slurm_train_launcher.sh pursuit optimal jax
-#   bash scripts/slurm_train_launcher.sh pursuit legible jax scripts/env_configs/pursuit_vdn_legible_dqn_jax_slurm.toml
+#   bash scripts/slurm_train_launcher.sh --env lb_foraging --agent optimal --toml scripts/env_configs/lb_vdn_single_dqn_slurm_s8.toml
+#   bash scripts/slurm_train_launcher.sh --env lb_foraging --agent legible
+#   bash scripts/slurm_train_launcher.sh --env lb_foraging --agent optimal --jax --toml scripts/env_configs/lb_vdn_single_dqn_jax_slurm_s8.toml
+#   bash scripts/slurm_train_launcher.sh --env lb_foraging --agent legible --jax
+#   bash scripts/slurm_train_launcher.sh --env lb_foraging --algo mappo --jax --toml scripts/env_configs/lb_mappo_jax_slurm.toml
+#   bash scripts/slurm_train_launcher.sh --env pursuit --agent optimal
+#   bash scripts/slurm_train_launcher.sh --env pursuit --agent legible
+#   bash scripts/slurm_train_launcher.sh --env pursuit --agent optimal --jax
+#   bash scripts/slurm_train_launcher.sh --env pursuit --agent legible --jax --toml scripts/env_configs/pursuit_vdn_legible_dqn_jax_slurm.toml
 
 set -euo pipefail
 
-usage="Usage: $0 {lb_foraging|pursuit} {optimal|legible} [jax] [wrapper arguments]"
+usage="Usage: $0 --env {lb_foraging|pursuit} [--agent {optimal|legible}] [--algo {dqn|mappo}] [--jax] [--toml <toml>]"
+env_name=""
+agent_type=""
+algo=dqn
+variant=numpy
+config=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --env|--agent|--algo|--toml)
+      if [ $# -lt 2 ] || [ -z "$2" ] || [ "${2#--}" != "$2" ]; then
+        echo "$1 needs a value" >&2
+        echo "$usage" >&2
+        exit 1
+      fi
+      option="$1"
+      value="$2"
+      shift 2
+      ;;
+    --env=*|--agent=*|--algo=*|--toml=*)
+      option="${1%%=*}"
+      value="${1#*=}"
+      shift
+      if [ -z "$value" ]; then
+        echo "$option needs a value" >&2
+        echo "$usage" >&2
+        exit 1
+      fi
+      ;;
+    --jax)
+      variant=jax
+      shift
+      continue
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      echo "$usage" >&2
+      exit 1
+      ;;
+  esac
+  case "$option" in
+    --env) env_name="$value" ;;
+    --agent) agent_type="$value" ;;
+    --algo) algo="$value" ;;
+    --toml) config="$value" ;;
+  esac
+done
 
-if [ "$#" -lt 2 ]; then
+if [ -z "$env_name" ]; then
+  echo "The --env option is required" >&2
+  echo "$usage" >&2
+  exit 1
+fi
+if [ "$algo" = mappo ] && [ -z "$agent_type" ]; then
+  agent_type=optimal
+fi
+if [ -z "$agent_type" ]; then
+  echo "The --agent option is required with --algo $algo" >&2
   echo "$usage" >&2
   exit 1
 fi
 
-env_name="$1"
-agent_type="$2"
-shift 2
-variant=numpy
-if [ "${1:-}" = "jax" ]; then
-  variant=jax
-  shift
-fi
-
 # LB-Foraging and JAX Pursuit go through run_train_dqn_slurm_conda.sh, which is told which launcher to run; the NumPy
 # Pursuit trainers have their own wrappers.
-case "$env_name:$agent_type:$variant" in
-  lb_foraging:optimal:*|lb_foraging:legible:*|pursuit:optimal:jax|pursuit:legible:jax)
+case "$env_name:$agent_type:$algo:$variant" in
+  lb_foraging:optimal:dqn:*|lb_foraging:legible:dqn:*|pursuit:optimal:dqn:jax|pursuit:legible:dqn:jax)
     job_script=run_train_dqn_slurm_conda.sh
     job_name="train_${env_name}_vdn_${agent_type}"
-    wrapper_args=("$env_name" "$agent_type")
+    wrapper_args=(--env "$env_name" --agent "$agent_type" --algo dqn)
     if [ "$variant" = "jax" ]; then
       job_name="${job_name}_jax"
-      wrapper_args+=(jax)
+      wrapper_args+=(--jax)
     fi
     job_options=("--job-name=$job_name")
     ;;
-  pursuit:optimal:numpy) job_script=run_train_pursuit_single_vdn_slurm_conda.sh; job_options=(); wrapper_args=() ;;
-  pursuit:legible:numpy) job_script=run_train_pursuit_legible_vdn_slurm_conda.sh; job_options=(); wrapper_args=() ;;
+  lb_foraging:optimal:mappo:jax)
+    job_script=run_train_dqn_slurm_conda.sh
+    job_options=("--job-name=train_lb_foraging_mappo_jax")
+    wrapper_args=(--env lb_foraging --agent optimal --algo mappo --jax)
+    ;;
+  pursuit:optimal:dqn:numpy) job_script=run_train_pursuit_single_vdn_slurm_conda.sh; job_options=(); wrapper_args=() ;;
+  pursuit:legible:dqn:numpy) job_script=run_train_pursuit_legible_vdn_slurm_conda.sh; job_options=(); wrapper_args=() ;;
   *)
-    echo "Invalid environment or agent type: $env_name $agent_type" >&2
+    echo "Invalid combination: --env $env_name --agent $agent_type --algo $algo$([ "$variant" = jax ] && echo ' --jax')" >&2
     echo "$usage" >&2
     exit 1
     ;;
 esac
+if [ -n "$config" ]; then
+  if [ "$job_script" != run_train_dqn_slurm_conda.sh ]; then
+    echo "$job_script takes no TOML configuration: drop --toml" >&2
+    exit 1
+  fi
+  if [ ! -f "$config" ]; then
+    echo "Configuration file $config not found" >&2
+    exit 1
+  fi
+  wrapper_args+=(--toml "$config")
+fi
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 host="$(hostname -s)"
 
 case "$host" in
   artemis|poseidon|dionysus|maia|artemis-*|poseidon-*|dionysus-*|maia-*)
-    sbatch --gres=gpu:1 --time=5-00:00:00 --qos=gpu-long --partition=a6000 ${job_options[@]+"${job_options[@]}"} "$script_dir/$job_script" ${wrapper_args[@]+"${wrapper_args[@]}"} "$@"
+    sbatch --gres=gpu:1 --time=5-00:00:00 --qos=gpu-long --partition=a6000 ${job_options[@]+"${job_options[@]}"} "$script_dir/$job_script" ${wrapper_args[@]+"${wrapper_args[@]}"}
     ;;
   a0[1-7]|slurm|a0[1-7]-*|slurm-*)
-    sbatch --gres=gpu:1 --time=3-00:00:00 --qos=bear --partition=gaips_phd ${job_options[@]+"${job_options[@]}"} "$script_dir/$job_script" ${wrapper_args[@]+"${wrapper_args[@]}"} "$@"
+    sbatch --gres=gpu:1 --time=3-00:00:00 --qos=bear --partition=gaips_phd ${job_options[@]+"${job_options[@]}"} "$script_dir/$job_script" ${wrapper_args[@]+"${wrapper_args[@]}"}
     ;;
   *)
     echo "Unknown host: $host. Submit the wrapper with sbatch manually." >&2

@@ -1,4 +1,5 @@
-# LB-Foraging legible collaboration tests (scripts/run_test_lb_legible_collaboration_slurm.sh)
+# LB-Foraging legible collaboration tests of the DQN teams
+# bash scripts/run_test_lb_legible_collaboration_slurm.sh --toml scripts/test_configs/lb_legible_collaboration_default.toml
 # The model settings (VDN, CNN, architecture, gamma, ...) are constants in scripts/run_test_lb_legible_collaboration.py
 
 # Test configuration parameters

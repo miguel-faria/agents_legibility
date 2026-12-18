@@ -9,42 +9,112 @@
 #SBATCH --mem=8G
 #SBATCH --output="job-%x-%j.out"
 
-# Run one of the TOML-configured DQN training launchers (as a Slurm job or directly).
+# Run one of the TOML-configured DQN (or MAPPO) training launchers (as a Slurm job or directly).
 #
-# Usage: bash scripts/run_train_dqn_slurm_conda.sh {lb_foraging|pursuit} {optimal|legible} [jax] [<toml>]
-#   lb_foraging [jax] -> run_train_lb_vdn_{single,legible}_dqn[_jax].py
-#   pursuit jax       -> run_train_pursuit_{single,legible}_vdn_dqn_jax.py (the NumPy Pursuit trainers have their own
-#                        wrappers: run_train_pursuit_{single,legible}_vdn_slurm_conda.sh)
-# Without <toml>, the default configuration of this host below is used; LB-Foraging optimal has no default on the
-# cluster hosts: pass one of env_configs/lb_vdn_single_dqn[_jax]_slurm_s{8,10,15,20}.toml.
+# Usage: bash scripts/run_train_dqn_slurm_conda.sh --env {lb_foraging|pursuit} [--agent {optimal|legible}] [--algo {dqn|mappo}]
+#                                                  [--jax] [--toml <toml>]
+#   --env    environment (required)
+#   --agent  kind of agent: optimal (task reward) or legible (legibility reward); required with --algo dqn, optional with
+#            --algo mappo, which only has optimal agents (task reward only)
+#   --algo   training algorithm: dqn (default) or mappo
+#   --jax    use the vectorised JAX versions of the environments and trainers (required by mappo and by pursuit)
+#   --toml   launcher configuration; without it, the default configuration of this host below is used (LB-Foraging optimal
+#            has no default on the cluster hosts: pass one of env_configs/lb_vdn_single_dqn[_jax]_slurm_s{8,10,15,20}.toml)
+# Options also take the --option=value form.
+#   --env lb_foraging --algo dqn [--jax] -> run_train_lb_vdn_{single,legible}_dqn[_jax].py
+#   --env lb_foraging --algo mappo --jax -> run_train_lb_mappo_jax.py (end-to-end MAPPO baseline)
+#   --env pursuit --algo dqn --jax       -> run_train_pursuit_{single,legible}_vdn_dqn_jax.py (the NumPy Pursuit trainers have
+#                                           their own wrappers: run_train_pursuit_{single,legible}_vdn_slurm_conda.sh)
 
 date;hostname;pwd
 
-usage="Usage: $0 {lb_foraging|pursuit} {optimal|legible} [jax] [<toml>]"
-if [ "$#" -lt 2 ]; then
+usage="Usage: $0 --env {lb_foraging|pursuit} [--agent {optimal|legible}] [--algo {dqn|mappo}] [--jax] [--toml <toml>]"
+env_name=""
+agent_type=""
+algo=dqn
+variant=numpy
+config=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --env|--agent|--algo|--toml)
+      if [ $# -lt 2 ] || [ -z "$2" ] || [ "${2#--}" != "$2" ]; then
+        echo "$1 needs a value" >&2
+        echo "$usage" >&2
+        exit 1
+      fi
+      option="$1"
+      value="$2"
+      shift 2
+      ;;
+    --env=*|--agent=*|--algo=*|--toml=*)
+      option="${1%%=*}"
+      value="${1#*=}"
+      shift
+      if [ -z "$value" ]; then
+        echo "$option needs a value" >&2
+        echo "$usage" >&2
+        exit 1
+      fi
+      ;;
+    --jax)
+      variant=jax
+      shift
+      continue
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      echo "$usage" >&2
+      exit 1
+      ;;
+  esac
+  case "$option" in
+    --env) env_name="$value" ;;
+    --agent) agent_type="$value" ;;
+    --algo) algo="$value" ;;
+    --toml) config="$value" ;;
+  esac
+done
+
+if [ -z "$env_name" ]; then
+  echo "The --env option is required" >&2
   echo "$usage" >&2
   exit 1
 fi
-env_name="$1"
-agent_type="$2"
-shift 2
-variant=numpy
-if [ "${1:-}" = "jax" ]; then
-  variant=jax
-  shift
+if [ "$algo" = mappo ] && [ -z "$agent_type" ]; then
+  agent_type=optimal
 fi
-config="${1:-}"
+if [ -z "$agent_type" ]; then
+  echo "The --agent option is required with --algo $algo" >&2
+  echo "$usage" >&2
+  exit 1
+fi
+if [ -n "$config" ] && [ ! -f "$config" ]; then
+  echo "Configuration file $config not found" >&2
+  echo "$usage" >&2
+  exit 1
+fi
 
 # launcher, default configuration on the cluster hosts, default configuration elsewhere
-case "$env_name:$agent_type:$variant" in
-  lb_foraging:optimal:numpy) launcher=run_train_lb_vdn_single_dqn.py; cluster_config=; local_config=lb_vdn_single_dqn.toml ;;
-  lb_foraging:legible:numpy) launcher=run_train_lb_vdn_legible_dqn.py; cluster_config=lb_vdn_legible_dqn_slurm.toml; local_config=lb_vdn_legible_dqn_local.toml ;;
-  lb_foraging:optimal:jax) launcher=run_train_lb_vdn_single_dqn_jax.py; cluster_config=; local_config=lb_vdn_single_dqn_jax.toml ;;
-  lb_foraging:legible:jax) launcher=run_train_lb_vdn_legible_dqn_jax.py; cluster_config=lb_vdn_legible_dqn_jax_slurm.toml; local_config=lb_vdn_legible_dqn_jax_local.toml ;;
-  pursuit:optimal:jax) launcher=run_train_pursuit_single_vdn_dqn_jax.py; cluster_config=pursuit_vdn_single_dqn_jax_slurm.toml; local_config=pursuit_vdn_single_dqn_jax_local.toml ;;
-  pursuit:legible:jax) launcher=run_train_pursuit_legible_vdn_dqn_jax.py; cluster_config=pursuit_vdn_legible_dqn_jax_slurm.toml; local_config=pursuit_vdn_legible_dqn_jax_local.toml ;;
+case "$env_name:$agent_type:$algo:$variant" in
+  lb_foraging:optimal:dqn:numpy) launcher=run_train_lb_vdn_single_dqn.py; cluster_config=; local_config=lb_vdn_single_dqn.toml ;;
+  lb_foraging:legible:dqn:numpy) launcher=run_train_lb_vdn_legible_dqn.py; cluster_config=lb_vdn_legible_dqn_slurm.toml; local_config=lb_vdn_legible_dqn_local.toml ;;
+  lb_foraging:optimal:dqn:jax) launcher=run_train_lb_vdn_single_dqn_jax.py; cluster_config=; local_config=lb_vdn_single_dqn_jax.toml ;;
+  lb_foraging:legible:dqn:jax) launcher=run_train_lb_vdn_legible_dqn_jax.py; cluster_config=lb_vdn_legible_dqn_jax_slurm.toml; local_config=lb_vdn_legible_dqn_jax_local.toml ;;
+  lb_foraging:optimal:mappo:jax) launcher=run_train_lb_mappo_jax.py; cluster_config=lb_mappo_jax_slurm.toml; local_config=lb_mappo_jax_local.toml ;;
+  pursuit:optimal:dqn:jax) launcher=run_train_pursuit_single_vdn_dqn_jax.py; cluster_config=pursuit_vdn_single_dqn_jax_slurm.toml; local_config=pursuit_vdn_single_dqn_jax_local.toml ;;
+  pursuit:legible:dqn:jax) launcher=run_train_pursuit_legible_vdn_dqn_jax.py; cluster_config=pursuit_vdn_legible_dqn_jax_slurm.toml; local_config=pursuit_vdn_legible_dqn_jax_local.toml ;;
+  *:*:mappo:numpy)
+    echo "MAPPO is only implemented for the JAX environments: add --jax" >&2
+    echo "$usage" >&2
+    exit 1
+    ;;
+  pursuit:*:dqn:numpy)
+    echo "The NumPy Pursuit trainers have their own wrappers: run_train_pursuit_{single,legible}_vdn_slurm_conda.sh (or add --jax)" >&2
+    echo "$usage" >&2
+    exit 1
+    ;;
   *)
-    echo "Invalid environment, agent type or variant: $env_name $agent_type $variant" >&2
+    echo "Invalid combination: --env $env_name --agent $agent_type --algo $algo$([ "$variant" = jax ] && echo ' --jax')" >&2
     echo "$usage" >&2
     exit 1
     ;;
@@ -74,7 +144,7 @@ if [ -z "$config" ]; then
     default_config="$local_config"
   fi
   if [ -z "$default_config" ]; then
-    echo "$env_name $agent_type ($variant) has no default TOML configuration on $host: pass one" >&2
+    echo "--env $env_name --agent $agent_type --algo $algo ($variant) has no default TOML configuration on $host: pass one with --toml" >&2
     echo "$usage" >&2
     exit 1
   fi
