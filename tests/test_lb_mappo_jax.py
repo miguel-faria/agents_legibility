@@ -3,7 +3,8 @@
 Tests of the end-to-end MAPPO baseline for LB-Foraging (trainers/lb_jax_mappo_common.py, trainers/train_lb_mappo_jax.py and
 scripts/run_train_lb_mappo_jax.py): goal-free follower observations, consecutive targets, recurrent actors, GAE, value normalisation,
 updates, evaluation, persistence, the trainer end to end and the launcher; and of the legible leader (--legible): target posterior,
-rewards, separate returns of the two roles, reference checks and scripts/run_train_lb_mappo_legible_jax.py.
+rewards, separate returns of the two roles, reference checks and scripts/run_train_lb_mappo_legible_jax.py; and of the curriculum learning
+(--curriculum): initial parameters and critic warm-up.
 
 Run from the repository root with src and the root on PYTHONPATH: python -m unittest tests.test_lb_mappo_jax
 """
@@ -27,6 +28,7 @@ from trainers.lb_jax_mappo_common import (SequentialObjectivesEnv, SeqState, MAP
                                           make_evaluate, save_models, load_models, save_checkpoint, load_checkpoint, LegibilityReward, LEADER_CRITIC)
 from trainers import train_lb_mappo_jax
 from scripts import run_train_lb_mappo_jax, run_train_lb_mappo_legible_jax
+from scripts.mappo_config import CURRICULUM_KEYS
 from pathlib import Path
 
 
@@ -260,6 +262,23 @@ class AlgorithmTests(unittest.TestCase):
 		# Episodes are counted once: completed episodes in the metrics = runner counter
 		self.assertEqual(int(metrics['episodes_done'].sum()), int(runner.episodes))
 
+	def test_critic_warmup(self):
+		seq, nets, config, _, runner = self.make_runner(n_updates=3)
+		config = config.replace(critic_warmup=2, epochs=1, minibatches=1)		# one gradient step per update
+		chunk = make_train_chunk(make_update(seq, nets, config, jnp.int8), 1, config.n_updates)
+		step = lambda a, b, role: max(float(np.abs(x - y).max()) for x, y in zip(jax.tree_util.tree_leaves(a[role]), jax.tree_util.tree_leaves(b[role])))
+		params = [jax.device_get(runner.train_state.params)]
+		for key in range(3):
+			runner, _ = chunk(runner, jax.random.PRNGKey(key))
+			params.append(jax.device_get(runner.train_state.params))
+		for before, after in zip(params[:2], params[1:3]):
+			self.assertEqual((step(before, after, 'leader'), step(before, after, 'follower')), (0.0, 0.0))
+			self.assertGreater(step(before, after, 'critic'), 0.0)
+		# Then a normal first Adam step: at most the learning rate (make_runner's 1e-3)
+		for role in ('leader', 'follower'):
+			self.assertGreater(step(params[2], params[3], role), 0.0)
+			self.assertLessEqual(step(params[2], params[3], role), 1.01e-3)
+
 	def test_evaluation(self):
 		seq, nets, config, _, runner = self.make_runner()
 		evaluate = make_evaluate(seq, nets, 6)
@@ -449,6 +468,38 @@ class TrainerTests(unittest.TestCase):
 		run = next((self.tmp / 'models' / 'lb_coop_mappo_legible_jax_fixed-obs' / '8x8-field' / '2-agents' / '1-foods_2-food-level' / '1').iterdir())
 		self.assertFalse((run / 'mappo_leader_critic.model').exists())
 
+	def test_curriculum(self):
+		config_dir = Path('8x8-field') / '2-agents' / '2-foods_2-food-level'
+		optimal, legible = (self.tmp / 'models' / ('lb_coop_mappo%s_jax_fixed-obs' % suffix) / config_dir for suffix in ('', '_legible'))
+		self.run_trainer('--seeds', '1')
+		if not (optimal / 'best').exists():
+			shutil.copytree(next((optimal / '1').iterdir()), optimal / 'best')
+		curriculum = ('--legible', '--reference', 'leader', '--curriculum')
+
+		# The learning rate 0 keeps the initial parameters: those of the optimal team, also in the leader's critic
+		self.run_trainer(*curriculum, 'optimal', '--critic-warmup', '1', '--alpha', '0', '--seeds', '2')
+		run = next((legible / '2').iterdir())
+		for role, source in (('leader', 'leader'), ('follower', 'follower'), ('critic', 'critic'), (LEADER_CRITIC, 'critic')):
+			self.assertEqual((run / ('mappo_%s.model' % role)).read_bytes(), (optimal / 'best' / ('mappo_%s.model' % source)).read_bytes(), role)
+		saved = yaml.safe_load((run / 'mappo_config.yaml').read_text())['curriculum']
+		self.assertEqual(saved, {'source': 'optimal', 'models': str(optimal / 'best'), 'critic_warmup': 1})
+
+		# From a directory, relative to the models; another follower size only takes the layers that fit, refused by 'optimal'
+		path = str(run.relative_to(self.tmp / 'models'))
+		self.run_trainer(*curriculum, 'path', '--curriculum-path', path, '--critic-warmup', '0', '--alpha', '0', '--gru-size', '6', '--seeds', '3')
+		other = next((legible / '3').iterdir())
+		self.assertEqual((other / 'mappo_leader.model').read_bytes(), (run / 'mappo_leader.model').read_bytes())
+		self.assertNotEqual((other / 'mappo_follower.model').read_bytes(), (run / 'mappo_follower.model').read_bytes())
+		self.run_trainer(*curriculum, 'optimal', '--critic-warmup', '0', '--gru-size', '6', '--seeds', '4')
+		self.run_trainer(*curriculum, 'path', '--curriculum-path', 'missing', '--critic-warmup', '0', '--seeds', '4')
+		self.assertFalse((legible / '4').exists())
+
+	def test_invalid_curriculum_does_not_train(self):
+		for extra in (('path',), ('none', '--curriculum-path', 'x'), ('best', '--critic-warmup', '2'), ('best', '--restart', '--restart-info', 'x'), ('best', '--critic-warmup', '0')):
+			with self.subTest(extra=extra):
+				self.run_trainer('--curriculum', *extra)
+				self.assertFalse((self.tmp / 'models').exists() and any((self.tmp / 'models').rglob('*.model')))
+
 	def test_invalid_arguments_do_not_train(self):
 		self.run_trainer('--legible', '--goal-access', 'both')
 		self.run_trainer('--legible', '--legibility-temp', '0')
@@ -475,11 +526,12 @@ class LauncherTests(unittest.TestCase):
 
 	def test_legible_configs_follow_the_baseline_ones(self):
 		configs = ROOT / 'scripts' / 'env_configs'
+		allowed = {'LIMITS', *CURRICULUM_KEYS}
 		for kind in ('local', 'slurm'):
 			with self.subTest(config=kind):
 				config = run_train_lb_mappo_legible_jax.load_config(configs / ('lb_mappo_legible_jax_%s.toml' % kind))
 				baseline = vars(run_train_lb_mappo_jax.load_config(configs / ('lb_mappo_jax_%s.toml' % kind)))
-				self.assertEqual({k: v for k, v in vars(config).items() if k in baseline and k != 'LIMITS'}, {k: v for k, v in baseline.items() if k != 'LIMITS'})
+				self.assertEqual({k: v for k, v in vars(config).items() if k in baseline and k not in allowed}, {k: v for k, v in baseline.items() if k not in allowed})
 				args = train_lb_mappo_jax.args_parser(shlex.split(run_train_lb_mappo_legible_jax.build_command(config, 4))[2:])
 				self.assertEqual((args.legible, args.legible_reward, args.beta, args.temp, args.reference, args.goal_access, args.seeds),
 				                 (True, config.LEG_REWARD, config.BETA, config.TEMP, config.REFERENCE, 'leader', config.SEEDS))

@@ -1,0 +1,66 @@
+# Optimal VDN DQN training for Overcooked on the cluster
+# (scripts/run_train_overcooked_single_vdn_dqn_jax.py -> src/trainers/train_overcooked_single_dqn_jax.py):
+#   bash scripts/slurm_train_launcher.sh --env overcooked --agent optimal --jax
+# One model per recipe of each layout, shared by all agents, which all see the recipe. The best ones are the optimal models of the legibility
+# reward: keep the settings of overcooked_vdn_legible_dqn_jax_slurm.toml equal to these (checked by tests/test_overcooked_jax_launchers.py).
+
+[DQN]
+ARCHITECTURE = "v3"            # from data/configs/q_network_architectures.yaml; its pooling layers must fit the grid
+BUFFER_SIZE = 100000           # transitions (observations are 8-bit grids: about 1.3 GB for grounded_coord_ring)
+GAMMA = 0.99
+USE_DUELING = true
+USE_DDQN = true
+USE_CNN = true                 # CNN over the grid observations (needs the GPU); false: MLP over the flattened grid
+USE_VDN = true
+BUFFER_SMART_ADD = false       # true: random replacement once the buffer is full, instead of first-in first-out
+
+[TRAIN]
+ITERATIONS = 20000             # episodes per model (recipe and seed)
+BATCH_SIZE = 128
+TRAIN_FREQ = 1                 # vectorised steps between updates
+TARGET_FREQ = 10               # vectorised steps between target network updates, of rate TARGET_LR
+ONLINE_LR = 0.0005
+TARGET_LR = 0.1
+START_EPS = 1.0
+FINAL_EPS = 0.05
+EPS_DECAY = 0.75               # fraction of JAX.EPS_STEPS over which epsilon goes from START_EPS to FINAL_EPS
+EPS_TYPE = "linear"            # "linear", "log", "exp" or "epoch"
+TEST_EPS = 0.05                # exploration rate of the tests (0: greedy); their success rate picks the best model
+USE_GPU = true
+USE_TRACKER = true             # wandb tracking
+RESTART = false
+RESTART_DIR = ""               # with RESTART: directory of the run, "<seed>/<timestamp>", and model to load in it, e.g. "recipe-0"
+RESTART_MODEL = ""
+DEBUG = false
+PRECOMP_FRAC = 0.5
+SEEDS = [20261205, 20261206, 20261207, 20261208, 20261209]
+WARMUP = 5000                  # transitions collected before training starts
+USE_SHELL = false
+DATA_DIR = ""                  # "" -> <repo>/data: the performance YAML there is read and rewritten
+TRACKER_DIR = ""
+LOGS_DIR = ""
+MODELS_DIR = ""                # "" -> <repo>/models (overcooked_single_vdn_dqn_jax/...)
+TRAIN_THRESH = ""              # skip models whose recorded success rate is above this; "" -> the trainer's default (0.9)
+USE_ALL_RECIPES_CURRICULUM = false   # start the one-recipe models from the best all-recipes optimal model
+IMPROVE_TRAINED_MODEL = false  # start from the best optimal model of the same recipe
+CURRICULUM_PATH = ""           # start every model from this one
+
+[JAX]
+N_ENVS = 32
+CHUNK_STEPS = 500
+GRAD_STEPS = 1
+EPS_STEPS = 1500000            # environment steps of the exploration horizon; training still stops after exactly ITERATIONS episodes
+
+[ENV]
+LAYOUTS = ["grounded_coord_simple", "grounded_coord_ring"]
+ALL_RECIPES = false            # true: one model with a random recipe at each reset, instead of one model per recipe
+RECIPES = []                   # recipes to train a model for (indices into the layout's recipes); [] for every recipe
+EPISODE_STEPS = 400
+AGENT_VIEW_SIZE = 0            # radius of the agents' observation window, 0 for the full grid
+SHAPED_REWARD = 1.0            # weight of OvercookedV2's shaped rewards, going linearly to SHAPED_REWARD_FINAL ...
+SHAPED_REWARD_FINAL = 0.0
+SHAPED_REWARD_STEPS = 1000000  # ... over this many environment steps
+NEGATIVE_REWARDS = false       # -20 for delivering a wrong dish
+START_COOKING_INTERACTION = false
+RANDOM_AGENT_POSITIONS = true  # train from random start cells and directions (inside each agent's room), as the tests; false: the layout's start
+FIXED_TEST_POSITIONS = false   # true: test from the layout's start (only with RANDOM_AGENT_POSITIONS = false)

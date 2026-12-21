@@ -2,8 +2,8 @@
 # (scripts/run_train_overcooked_mappo_legible_jax.py -> src/trainers/train_overcooked_mappo_jax.py --legible):
 #   bash scripts/run_train_dqn_slurm_conda.sh --env overcooked --agent legible --algo mappo --jax
 # The leader is trained on a legibility reward with its own critic; the goal-free recurrent follower is trained along with it on the task
-# reward. Needs the best REFERENCE leader for every layout: for "both", train
-# overcooked_mappo_jax_local.toml with GOAL_ACCESS = "both" first. Other settings as overcooked_mappo_jax_local.toml (checked by
+# reward. Needs the best REFERENCE leader for every layout: for "leader", train
+# overcooked_mappo_jax_local.toml first (for "both", with GOAL_ACCESS = "both"). Other settings as overcooked_mappo_jax_local.toml (checked by
 # tests/test_mappo_launchers.py).
 # The reference leader must act differently for each recipe, so the layout must let the leader handle the ingredients: in
 # grounded_coord_simple it cannot, and the reward would say little.
@@ -28,10 +28,10 @@ MINIBATCHES = 8                # each minibatch holds N_ENVS / MINIBATCHES whole
 VALUE_NORM = true
 
 [LEGIBILITY]
-LEG_REWARD = "simple"          # p = P(goal | leader's action): "simple" (p), "reward" (p x task reward) or "info" (p + task reward)
-BETA = 1.0                     # p = softmax over the layout's recipes of BETA * log pi(action | goal) / TEMP, pi the reference leader:
+LEG_REWARD = "info"          # p = P(goal | leader's action): "simple" (p), "reward" (p x task reward) or "info" (p + task reward)
+BETA = 0.9                     # p = softmax over the layout's recipes of BETA * log pi(action | goal) / TEMP, pi the reference leader:
 TEMP = 1.0                     # 1 and 1 give the posterior of an observer who knows pi; a higher TEMP rewards small differences less sharply
-REFERENCE = "both"             # whose best leader is pi: "both" (GOAL_ACCESS = "both" team, no reason to signal) or "leader" (the baseline's)
+REFERENCE = "leader"           # whose best leader is pi: "both" (GOAL_ACCESS = "both" team, no reason to signal) or "leader" (the baseline's)
 
 [TRAIN]
 TOTAL_STEPS = 5000000          # environment steps per layout (rounded up to whole updates of N_ENVS x ROLLOUT_STEPS)
@@ -44,6 +44,10 @@ USE_GPU = true
 USE_TENSORBOARD = true         # wandb tracking: log in first, or run with WANDB_MODE=offline
 RESTART = false
 CHECKPOINT_DIR = ""            # with RESTART: directory with mappo.checkpoint, relative to the configuration's model directory or absolute
+CURRICULUM = "optimal"            # initial models: "none" (random), "optimal" (best GOAL_ACCESS = "leader" team of the same configuration, trained on
+                               # the task reward), "best" (best team of this variant, to improve it) or "path" (CURRICULUM_PATH)
+CURRICULUM_PATH = ""           # with "path": directory with the mappo_*.model files, relative to the models directory or absolute
+CRITIC_WARMUP = 10             # with a curriculum: first updates that train only the critics, so that they adapt before the actors change
 DEBUG = false
 PRECOMP_FRAC = 0.5             # share of the 8 GB GPU preallocated by JAX
 SEEDS = [20261205]             # first seed of overcooked_mappo_jax_slurm.toml
@@ -52,7 +56,7 @@ DATA_DIR = ""                  # "" -> <repo>/data: the performance YAML there i
 TRACKER_DIR = ""
 LOGS_DIR = ""
 MODELS_DIR = ""                # "" -> <repo>/models (overcooked_mappo_legible_jax/...)
-TRAIN_THRESH = 1.1             # above 1: every configuration is trained even if a recorded success rate exists
+TRAIN_THRESH = 0.95             # above 1: every configuration is trained even if a recorded success rate exists
 
 [JAX]
 N_ENVS = 64
@@ -60,10 +64,11 @@ ROLLOUT_STEPS = 128            # also the BPTT length of the recurrent follower 
 UPDATES_PER_CHUNK = 10
 
 [ENV]
-LAYOUTS = ["grounded_coord_ring"]
+# LAYOUTS = ["grounded_coord_simple", "grounded_coord_ring", "fun_coordination", "demo_cook_simple"]
+LAYOUTS = ["fun_coordination", "demo_cook_simple"]
 EPISODE_STEPS = 400
 AGENT_VIEW_SIZE = 0            # radius of the agents' observation window, 0 for the full grid
-SHAPED_REWARD = 1.0            # weight of OvercookedV2's shaped rewards, going linearly to SHAPED_REWARD_FINAL ...
+SHAPED_REWARD = 0.35            # weight of OvercookedV2's shaped rewards, going linearly to SHAPED_REWARD_FINAL ...
 SHAPED_REWARD_FINAL = 0.0
 SHAPED_REWARD_STEPS = 4000000  # ... over this many environment steps (a RESTART starts the schedule again)
 NEGATIVE_REWARDS = false       # -20 for delivering a wrong dish

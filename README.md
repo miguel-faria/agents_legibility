@@ -94,6 +94,29 @@ Hyper-parameters not exposed as command-line options (number of agents, architec
 LB-Foraging DQN launchers instead read these settings from TOML files, as described below.
 Run any launcher with `--help` for its options.
 
+### Performance records of the JAX trainers
+
+Every JAX trainer (LB-Foraging, Pursuit and Overcooked; DQN optimal and legible, and MAPPO) records the test success rate of
+each seed in its `data/performances/<scenario>/*_jax.yaml` file. Each trained configuration (an LB food location or all-foods
+model, a number of preys, an Overcooked recipe, a MAPPO variant) holds one record:
+
+```yaml
+8x8:
+  1-food:
+    0, 2:
+      best: 0.97                # success rate of the model in best/
+      best_seed: 1234
+      best_run: 20261221-101500 # its model directory is <seed>/<best_run>/
+      seeds:                    # best success rate of any run of each seed
+        20240729: 0.95
+        1234: 0.97
+```
+
+A configuration is trained only for the seeds of `--seeds` that have no record yet or whose recorded rate is below
+`--train-performance`; the others are skipped. A run's model is copied into `best/` when it beats `best`. Each result is
+written with a locked update of its own record (`dl_utilities/performance_records.py`), so jobs training other seeds or
+configurations of the same file keep theirs. The NumPy trainers still record a single success rate per configuration.
+
 ### What to launch
 
 Run everything from the repository root with `src` on `PYTHONPATH`. Unless a directory option is given, the trainers write
@@ -121,7 +144,8 @@ to `models/`, `logs/` and `data/performances/` in the repository root.
 | Pursuit | optimal | PPO | `python scripts/run_train_pursuit_single_ppo.py` | `train_pursuit_single_ppo.py` |
 | Pursuit | legible | PPO | `python scripts/run_train_pursuit_legible_ppo.py` | `train_pursuit_legible_ppo.py` |
 | Pursuit | optimal, one network per agent | DQN | the trainer directly (no launcher) | `train_pursuit_dqn.py` |
-| Overcooked (prototype) | optimal | DQN, vectorised JAX (`OvercookedV2Jax`) | the trainer directly (no launcher) | `train_overcooked_single_dqn_jax.py` |
+| Overcooked | optimal | DQN, vectorised JAX (`OvercookedV2Jax`) | `python scripts/run_train_overcooked_single_vdn_dqn_jax.py --config <toml>` | `train_overcooked_single_dqn_jax.py` |
+| Overcooked | legible | DQN, vectorised JAX (`OvercookedV2Jax`) | `python scripts/run_train_overcooked_legible_vdn_dqn_jax.py --config <toml>` | `train_overcooked_legible_dqn_jax.py` |
 | Overcooked | leader and follower trained together (baseline) | MAPPO, vectorised JAX | `python scripts/run_train_overcooked_mappo_jax.py --config <toml>` | `train_overcooked_mappo_jax.py` |
 | Overcooked | legible leader, with a follower trained along | MAPPO, vectorised JAX | `python scripts/run_train_overcooked_mappo_legible_jax.py --config <toml>` | `train_overcooked_mappo_jax.py --legible` |
 | Toxic waste | centralized | DQN | `python scripts/run_train_toxic_waste_central_dqn.py` | `train_waste_centralized_dqn.py` |
@@ -264,7 +288,7 @@ keeps its models apart, in the NumPy directory name with a `_jax` suffix (after 
 from the JAX optimal directory, and `--jax` in the evaluation selects these models (see [Evaluation](#evaluation)). The
 best success rates go to separate JAX performance files: the NumPy file name with a `_jax` suffix (e.g.
 `train_performances_vdn_2a_jax.yaml`). The v3 trainers draw the target food uniformly at every reset, write
-`all_foods_single_model.model` and record a single success rate per configuration in
+`all_foods_single_model.model` and keep a single per-seed record per configuration in
 `train_[legible_]performances..._all_foods_jax.yaml`. The shared code is in `lb_jax_common.py` and `lb_jax_legible_common.py`.
 
 The trainers use `src/dl_envs/lb_foraging_jax` (`LBForagingJax`), a pure-JAX copy of `FoodCOOPLBForaging` whose `reset`/`step`/
@@ -394,9 +418,26 @@ directory holds:
 - `mappo.checkpoint`: parameters, optimiser state and value normalisation. `TRAIN.RESTART` with `CHECKPOINT_DIR` (`--restart
   --restart-info <dir>`) continues from it; the environments, RNG and update counter start afresh.
 
+**Curriculum learning** (all the MAPPO trainers: LB-Foraging, Pursuit and Overcooked, optimal and legible). `TRAIN.CURRICULUM` (`--curriculum`)
+starts the team from the models of another one instead of random parameters:
+
+| `CURRICULUM` | Initial models |
+|---|---|
+| `none` (default) | random |
+| `optimal` | the best team trained on the task reward (`GOAL_ACCESS = "leader"`) for the same configuration |
+| `best` | the best team of the variant being trained, to improve it |
+| `path` | the `mappo_*.model` files in `CURRICULUM_PATH` (`--curriculum-path`; relative to the models directory, or absolute), e.g. of another layout, number of foods or variant |
+
+Leader, follower and critic are copied. A legible leader's critic starts from the source's one, or from its team critic if it has none. With `path`,
+layers whose shape differs (e.g. the first dense layer after the CNN when the grid size changes) start from random values, with a warning in the log;
+the other options need the same networks. In the first `CRITIC_WARMUP` updates (`--critic-warmup`, default 10) only the critics are trained, so that
+they adapt to the new rewards before the actors change. The optimiser, value normalisation and schedules (learning rate, entropy, shaped rewards)
+start afresh, and the log gives the success rate of the initial models. `mappo_config.yaml` records the source under `curriculum`; the output
+directories and the recorded performances are the same as without curriculum. It cannot be combined with `RESTART`. The three keys may be left out of a TOML.
+
 Best test success rates are recorded in
 `data/performances/lb_foraging/train_performances_mappo[_informed|_blind]_<N>a[_mixed][_fixed-obs]_jax.yaml`.
-The Slurm TOML sets `TRAIN_THRESH = 1.1`, so every seed trains even when a success rate is already recorded. All seeds' models
+The Slurm TOML sets `TRAIN_THRESH = 1.1`, so every seed trains even when its success rate is already recorded. All seeds' models
 are kept for self-play and cross-play.
 
 The convolutional updates are slow on CPU (XLA runs the convolutions inside the jitted epoch and minibatch loops on one
@@ -529,12 +570,15 @@ the same configuration (train the baseline's TOML with `GOAL_ACCESS = "both"` fi
 default rollouts: 4 run out of memory. Models go to `models/pursuit_mappo[_informed|_blind|_legible]_jax/<F>x<F>-field/<N>-hunters/<type>-prey/<n>-preys/{<seed>/<timestamp>,best}/`
 and performances to `data/performances/pursuit/train_performances_mappo[_informed|_blind|_legible]_<type>_jax.yaml`.
 
-## Training in Overcooked (prototype)
+## Training in Overcooked
+
+### Optimal models (DQN, JAX)
 
 `src/trainers/train_overcooked_single_dqn_jax.py` trains optimal models in JaxMARL's OvercookedV2 (`pip install --no-deps
 jaxmarl==0.2.0`, its other dependencies are already in `drl_env`) through `OvercookedV2Jax` (`src/dl_envs/overcooked_v2_jax/`),
-with the vectorised loop of the LB-Foraging JAX trainers (shared code in `src/trainers/overcooked_jax_common.py`). There is no
-launcher or legible trainer for the DQN models yet. The goal of an episode is the recipe (an index into the layout's possible recipes); an episode
+with the vectorised loop of the LB-Foraging JAX trainers (shared code in `src/trainers/overcooked_jax_common.py`). Its launcher,
+`scripts/run_train_overcooked_single_vdn_dqn_jax.py --config <toml>`, runs it once per layout in `LAYOUTS`
+(`scripts/env_configs/overcooked_vdn_single_dqn_jax_{local,slurm}.toml`). The goal of an episode is the recipe (an index into the layout's possible recipes); an episode
 succeeds at the first correct delivery and times out after `--steps-episode` steps.
 
 - `--recipes I [J ...]` (default: every recipe of the layout) trains one model per recipe, `--all-recipes` one model with a
@@ -562,6 +606,9 @@ succeeds at the first correct delivery and times out after `--steps-episode` ste
   refuses one that does not), otherwise an MLP over the flattened grid. The other flags are those of the Pursuit JAX trainers.
 
 ```bash
+python scripts/run_train_overcooked_single_vdn_dqn_jax.py --config scripts/env_configs/overcooked_vdn_single_dqn_jax_local.toml   # or _slurm
+
+# or the trainer itself
 PYTHONPATH=$PWD/src python src/trainers/train_overcooked_single_dqn_jax.py --layout grounded_coord_simple --architecture v3 --cnn --vdn --ddqn \
     --dueling --gamma 0.99 --buffer 100000 --batch 128 --train-freq 1 --target-freq 10 --tau 0.1 --alpha 0.0005 --iterations 5000 \
     --shaped-reward 1 --shaped-reward-final 0 --shaped-reward-steps 500000 --random-agent-positions --test-eps 0.05 --warmup-steps 5000 --n-envs 32 --chunk-steps 500 --eps-type linear --eps-steps 1000000 --eps-decay 0.75 --gpu
@@ -570,6 +617,38 @@ PYTHONPATH=$PWD/src python src/trainers/train_overcooked_single_dqn_jax.py --lay
 Models go to `models/overcooked_single[_vdn]_dqn_jax/<layout>[_view<K>]/<N>-agents/{<seed>/<timestamp>,best}/<recipe-<i>|all-recipes>_single_model.model`
 and performances to `data/performances/overcooked/train_performances[_vdn]_jax.yaml` (`<layout>[_view<K>]` -> `<N>-agents` ->
 `<recipe-<i>|all-recipes>`).
+
+### Legible models (DQN, JAX)
+
+`src/trainers/train_overcooked_legible_dqn_jax.py` trains the legible agents (the first `--n-leg-agents`, default 1) while the others follow
+the frozen optimal model of the recipe. It takes the options of the optimal trainer (`--tracker` instead of `--tensorboard`) plus the
+legibility ones. Train the optimal models first:
+
+```bash
+python scripts/run_train_overcooked_single_vdn_dqn_jax.py --config scripts/env_configs/overcooked_vdn_single_dqn_jax_local.toml     # or _slurm
+python scripts/run_train_overcooked_legible_vdn_dqn_jax.py --config scripts/env_configs/overcooked_vdn_legible_dqn_jax_local.toml
+```
+
+| TOML (`[DQN]`) | Trainer flag | Meaning |
+|---|---|---|
+| `N_LEG_AGENTS` | `--n-leg-agents` | Number of legible agents |
+| `LEG_REWARD` | `--reward` | `simple` (p), `reward` (p x r), `q_vals` (p x optimal Q-value of the action) or `info` (p + r) |
+| `BETA`, `TEMP` | `--beta`, `--legibility-temp` | p = softmax over the recipes of `BETA` x (Q(action) - max Q) / `TEMP`, at the true recipe |
+| `OPT_VDN` | `--use-opt-vdn` | Use the optimal models trained with VDN |
+
+- Q comes from the best optimal models of the same layout, view size and architecture, each queried with its recipe shown to every agent: the
+  `recipe-<i>` models of **every** recipe of the layout (also when `--recipes` trains only some), or the `all-recipes` one with
+  `--all-recipes`. The trainer exits if one is missing. It also refuses layouts with a single recipe and agents that do not see the recipe;
+- r is the delivery reward plus the weighted shaped reward, with the schedule of the optimal trainer. As in the other legible trainers, the
+  legible agents' reward is divided by (1 - gamma) at the delivery. With `GAMMA = 0.99` that makes a delivery worth about 2000 in `reward` and
+  `info`, against p <= 1 per step, so there the legibility term weighs little; the TOMLs use `simple`;
+- the tests are played by the legible agents with the frozen optimal ones, and the success rate picks the best model: it does not measure
+  how legible the behaviour is. There is no collaboration evaluation for the Overcooked DQN models yet (only for the MAPPO teams);
+- choose a layout where the legible agent can handle the ingredients, such as `grounded_coord_ring` (used by the TOMLs): in
+  `grounded_coord_simple` agent 0 cannot, so its optimal actions say little about the recipe.
+
+Models go to `models/overcooked_legible[_vdn]_dqn_jax/...` (same layout as the optimal ones) and performances to
+`data/performances/overcooked/train_legible_performances[_vdn]_jax.yaml`.
 
 ### End-to-end MAPPO (JAX)
 
@@ -599,8 +678,14 @@ One configuration is trained per layout in `LAYOUTS`. Choose the layout accordin
   to communicate it. For the same reason an informed reference leader has little need to act differently for each recipe, and the legibility
   reward computed from it says little;
 - `grounded_coord_ring`: both agents can reach the ingredients of every recipe (only the follower reaches the pot), so the leader's actions can
-  depend on the recipe (used by the legible TOMLs);
+  depend on the recipe (the layout of the legible Slurm TOML, the local TOMLs also train `fun_coordination` and `demo_cook_simple`);
 - layouts with a single recipe (e.g. `cramped_room`) have no goal to communicate.
+
+In `fun_coordination` each recipe needs ingredients that only the leader can reach, and a legible team trained from random parameters does not
+learn to deliver: standing still in a readable place earns more legibility reward. Start it from the optimal team, with `CURRICULUM = "optimal"`,
+`LEG_REWARD = "info"` and `SHAPED_REWARD = 0.0` (the optimal team no longer needs the shaped rewards, and with them it delays deliveries to collect
+more of them). With one seed that team kept 100 of 100 successes in 38.7 steps, and its mean target posterior in the training rollouts went from
+0.74 to 0.90. With `"simple"` the team unlearned to deliver.
 
 A wrong dish only costs time (unless `NEGATIVE_REWARDS = true`), so a team can also succeed by trying the recipes in turn: compare the
 success rate and the episode length with those of the `none` variant. Models go to
@@ -618,7 +703,7 @@ bash scripts/run_train_dqn_slurm_conda.sh --env {lb_foraging|pursuit|overcooked}
 
 | Option | Meaning |
 |--------|---------|
-| `--env` | Environment (required); `overcooked` only with `--algo mappo --jax` |
+| `--env` | Environment (required); `overcooked` only with `--jax` |
 | `--agent` | Kind of agent: `optimal` (task reward) or `legible` (legibility reward); required with `--algo dqn`, optional with `--algo mappo` (default `optimal`) |
 | `--algo` | Training algorithm: `dqn` (default) or `mappo` (with `--jax` only) |
 | `--jax` | Use the vectorised JAX environments and trainers |
@@ -636,6 +721,8 @@ bash scripts/run_train_dqn_slurm_conda.sh --env {lb_foraging|pursuit|overcooked}
 | `--env pursuit --agent legible --jax` | `run_train_pursuit_legible_vdn_dqn_jax.py` | `pursuit_vdn_legible_dqn_jax_slurm.toml` | `pursuit_vdn_legible_dqn_jax_local.toml` |
 | `--env pursuit --algo mappo --jax` | `run_train_pursuit_mappo_jax.py` | `pursuit_mappo_jax_slurm.toml` | `pursuit_mappo_jax_local.toml` |
 | `--env pursuit --agent legible --algo mappo --jax` | `run_train_pursuit_mappo_legible_jax.py` | `pursuit_mappo_legible_jax_slurm.toml` | `pursuit_mappo_legible_jax_local.toml` |
+| `--env overcooked --agent optimal --jax` | `run_train_overcooked_single_vdn_dqn_jax.py` | `overcooked_vdn_single_dqn_jax_slurm.toml` | `overcooked_vdn_single_dqn_jax_local.toml` |
+| `--env overcooked --agent legible --jax` | `run_train_overcooked_legible_vdn_dqn_jax.py` | `overcooked_vdn_legible_dqn_jax_slurm.toml` | `overcooked_vdn_legible_dqn_jax_local.toml` |
 | `--env overcooked --algo mappo --jax` | `run_train_overcooked_mappo_jax.py` | `overcooked_mappo_jax_slurm.toml` | `overcooked_mappo_jax_local.toml` |
 | `--env overcooked --agent legible --algo mappo --jax` | `run_train_overcooked_mappo_legible_jax.py` | `overcooked_mappo_legible_jax_slurm.toml` | `overcooked_mappo_legible_jax_local.toml` |
 
@@ -665,6 +752,8 @@ bash scripts/slurm_train_launcher.sh --env pursuit --agent optimal --jax
 bash scripts/slurm_train_launcher.sh --env pursuit --agent legible --jax
 bash scripts/slurm_train_launcher.sh --env pursuit --algo mappo --jax
 bash scripts/slurm_train_launcher.sh --env overcooked --agent legible --algo mappo --jax
+bash scripts/slurm_train_launcher.sh --env overcooked --agent optimal --jax
+bash scripts/slurm_train_launcher.sh --env overcooked --agent legible --jax
 ```
 
 ## Evaluation

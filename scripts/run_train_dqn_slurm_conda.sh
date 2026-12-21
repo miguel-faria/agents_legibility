@@ -13,7 +13,7 @@
 #
 # Usage: bash scripts/run_train_dqn_slurm_conda.sh --env {lb_foraging|pursuit|overcooked} [--agent {optimal|legible}] [--algo {dqn|mappo}]
 #                                                  [--jax] [--toml <toml>]
-#   --env    environment (required); overcooked only has MAPPO launchers
+#   --env    environment (required); overcooked only with --jax
 #   --agent  kind of agent: optimal (task reward) or legible (legibility reward); required with --algo dqn, optional with
 #            --algo mappo (default optimal: the end-to-end baseline; legible: team with a legible leader)
 #   --algo   training algorithm: dqn (default) or mappo
@@ -27,6 +27,7 @@
 #   --env {pursuit|overcooked} --algo mappo --jax -> run_train_{pursuit|overcooked}_mappo[_legible]_jax.py (as above)
 #   --env pursuit --algo dqn --jax       -> run_train_pursuit_{single,legible}_vdn_dqn_jax.py (the NumPy Pursuit trainers have
 #                                           their own wrappers: run_train_pursuit_{single,legible}_vdn_slurm_conda.sh)
+#   --env overcooked --algo dqn --jax    -> run_train_overcooked_{single,legible}_vdn_dqn_jax.py (train the optimal models first)
 
 date;hostname;pwd
 
@@ -108,10 +109,17 @@ case "$env_name:$agent_type:$algo:$variant" in
   pursuit:legible:dqn:jax) launcher=run_train_pursuit_legible_vdn_dqn_jax.py; cluster_config=pursuit_vdn_legible_dqn_jax_slurm.toml; local_config=pursuit_vdn_legible_dqn_jax_local.toml ;;
   pursuit:optimal:mappo:jax) launcher=run_train_pursuit_mappo_jax.py; cluster_config=pursuit_mappo_jax_slurm.toml; local_config=pursuit_mappo_jax_local.toml ;;
   pursuit:legible:mappo:jax) launcher=run_train_pursuit_mappo_legible_jax.py; cluster_config=pursuit_mappo_legible_jax_slurm.toml; local_config=pursuit_mappo_legible_jax_local.toml ;;
+  overcooked:optimal:dqn:jax) launcher=run_train_overcooked_single_vdn_dqn_jax.py; cluster_config=overcooked_vdn_single_dqn_jax_slurm.toml; local_config=overcooked_vdn_single_dqn_jax_local.toml ;;
+  overcooked:legible:dqn:jax) launcher=run_train_overcooked_legible_vdn_dqn_jax.py; cluster_config=overcooked_vdn_legible_dqn_jax_slurm.toml; local_config=overcooked_vdn_legible_dqn_jax_local.toml ;;
   overcooked:optimal:mappo:jax) launcher=run_train_overcooked_mappo_jax.py; cluster_config=overcooked_mappo_jax_slurm.toml; local_config=overcooked_mappo_jax_local.toml ;;
   overcooked:legible:mappo:jax) launcher=run_train_overcooked_mappo_legible_jax.py; cluster_config=overcooked_mappo_legible_jax_slurm.toml; local_config=overcooked_mappo_legible_jax_local.toml ;;
   *:*:mappo:numpy)
     echo "MAPPO is only implemented for the JAX environments: add --jax" >&2
+    echo "$usage" >&2
+    exit 1
+    ;;
+  overcooked:*:dqn:numpy)
+    echo "Overcooked is only implemented in JAX: add --jax" >&2
     echo "$usage" >&2
     exit 1
     ;;

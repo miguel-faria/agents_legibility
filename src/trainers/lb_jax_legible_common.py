@@ -33,7 +33,7 @@ import wandb
 
 from dl_algos.dqn import DQNetwork, EPS_TYPE, load_model_parameters
 from dl_envs.lb_foraging_jax import LBForagingJax
-from dl_utilities.performance_records import read_performance, update_performance
+from dl_utilities.performance_records import read_seed_record, record_seed_result, seed_trained, seeds_to_train
 from trainers.lb_jax_common import (BufferState, init_buffer, buffer_indices, buffer_add, eps_schedule, make_q_values, greedy_random_ties, make_loss,
                                     make_update, make_next_state_values, make_learning_step, make_autoreset_step, reset_envs, make_evaluate_policy,
                                     init_train_state, init_q_params, run_train_chunks, save_model, load_checkpoint, log_tests, add_jax_args, check_positive,
@@ -479,19 +479,19 @@ def run_legible_training(args: argparse.Namespace, all_foods: bool) -> None:
 	             ('train_legible%s_performances_%sa%s%s%s_jax.yaml' % ('_vdn' if use_vdn else '', str(n_agents), mixed, layout_suffix, '_all_foods' if all_foods else '')))
 	field_idx = '%dx%d' % field_size
 	food_idx = str(n_foods_spawn) + '-food'
-	train_acc = read_performance(perf_file, [field_idx, food_idx], 0.0 if all_foods else {})
-	if not all_foods:
-		train_acc = train_acc or {}
+
+	def record_keys(loc) -> List[str]:
+		"""Keys of the per-seed record of a target: one record for the all-foods model, one per location otherwise."""
+		return [field_idx, food_idx] if all_foods else [field_idx, food_idx, '%s, %s' % (loc[0], loc[1])]
 
 	food_locs = load_food_locs(data_dir, field_size)
 	if len(food_locs) != n_foods:
 		print('The JAX environment needs one observation slot per food location: --n-food is %d but the %s layout has %d locations'
 		      % (n_foods, field_idx, len(food_locs)))
 		return
-	if all_foods:
-		targets = [None] if train_acc < args.min_train_performance else []
-	else:
-		targets = [loc for loc in food_locs if train_acc.get('%s, %s' % (loc[0], loc[1]), 0.0) < args.min_train_performance]
+	# Per-seed records (performance_records.record_seed_result) of the targets with a seed still below the threshold
+	train_acc = {loc: read_seed_record(perf_file, record_keys(loc)) for loc in ([None] if all_foods else food_locs)}
+	targets = [loc for loc, record in train_acc.items() if seeds_to_train(record, seeds, args.min_train_performance)]
 	architecture = load_architecture(data_dir, args.architecture)
 	if architecture is None:
 		print('Architecture %s not found in q_network_architectures.yaml' % args.architecture)
@@ -544,6 +544,9 @@ def run_legible_training(args: argparse.Namespace, all_foods: bool) -> None:
 
 	try:
 		for seed in seeds:
+			if all(seed_trained(train_acc[loc], seed, args.min_train_performance) for loc in targets):
+				logger.info('Seed %d already reached %.3f for every target, skipping' % (seed, args.min_train_performance))
+				continue
 			logger.info('Starting training for seed: %d' % seed)
 			wandb_run = wandb.init(
 					project='lb-foraging-legible', entity='miguel-faria',
@@ -584,6 +587,10 @@ def run_legible_training(args: argparse.Namespace, all_foods: bool) -> None:
 					sync_tensorboard=True)
 			Path.mkdir(models_path / str(seed) / start_time, parents=True, exist_ok=True)
 			for loc in targets:
+				if seed_trained(train_acc[loc], seed, args.min_train_performance):
+					logger.info('Seed %d already reached %.3f for %s, skipping' % (seed, args.min_train_performance,
+					                                                             'the all-foods model' if all_foods else 'location %dx%d' % (loc[0], loc[1])))
+					continue
 				if all_foods:
 					logger.info('Training location agnostic model')
 					model_name, objective = ALL_FOODS_MODEL, 0
@@ -623,27 +630,19 @@ def run_legible_training(args: argparse.Namespace, all_foods: bool) -> None:
 					wandb.log({tracker_panel + "-charts/performance/test_success_rate": tests_passed / N_TESTS,
 					           tracker_panel + "-charts/control/iteration": trained_episodes})
 
-				rate = tests_passed / N_TESTS
-				best = train_acc if all_foods else train_acc.get('%s, %s' % (loc[0], loc[1]), 0.0)
-				if rate > best:
+				logger.info('Recording seed %d results' % seed)
+				if record_seed_result(perf_file, record_keys(loc), seed, start_time, tests_passed / N_TESTS):
 					logger.info('Updating best model')
 					Path.mkdir(models_path.absolute() / 'best', parents=True, exist_ok=True)
 					save_model(agent_dqn, model_name, models_path.absolute() / 'best', logger, checkpoint_name=model_name + '_final')
-					if all_foods:
-						train_acc = rate
-					else:
-						train_acc['%s, %s' % (loc[0], loc[1])] = rate
 
 				del agent_dqn
 				gc.collect()
-				logger.info('Updating best training performances record')
-				update_performance(perf_file, [field_idx, food_idx], train_acc)
 
 			wandb_run.finish()
 
 	except KeyboardInterrupt:
 		logger.info('Caught keyboard interrupt, cleaning up and closing.')
-		update_performance(perf_file, [field_idx, food_idx], train_acc)
 
 	finally:
 		wandb.finish()

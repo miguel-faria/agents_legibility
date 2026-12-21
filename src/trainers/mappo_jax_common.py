@@ -29,6 +29,10 @@ goals still possible as the candidates G:
 	simple: p, reward: p * max(r, 1e-3), info: p + r, with r the team reward, divided by (1 - gamma) when the goal is reached.
 As the two roles then maximise different returns, the leader has its own centralised critic ('leader_critic', same inputs and
 architecture), advantages and value normalisation.
+
+Curriculum learning (bootstrap_params): a team can start from the parameters of another one, e.g. a legible team from the optimal one. The
+critics (value normalisation included) must then adapt to the new rewards, so the actors can be kept frozen for the first
+MAPPOConfig.critic_warmup updates.
 """
 
 import logging
@@ -389,6 +393,7 @@ class MAPPOConfig:
 	ent_coef_final: float = struct.field(pytree_node=False)
 	value_norm: bool = struct.field(pytree_node=False)
 	greedy_tests: bool = struct.field(pytree_node=False, default=True)
+	critic_warmup: int = struct.field(pytree_node=False, default=0)		# first updates, in which only the critics are trained
 
 
 @struct.dataclass
@@ -434,6 +439,12 @@ def make_optimizer(learning_rate: float, max_grad_norm: float, anneal_steps: Opt
 	return optax.chain(optax.clip_by_global_norm(max_grad_norm), optax.adam(lr, eps=1e-5))
 
 
+def reset_adam(opt_state):
+	"""Optimiser state with Adam's moments and bias correction back to the start; the learning rate schedule goes on."""
+	is_adam = lambda x: isinstance(x, optax.ScaleByAdamState)
+	return jax.tree_util.tree_map(lambda x: jax.tree_util.tree_map(jnp.zeros_like, x) if is_adam(x) else x, opt_state, is_leaf=is_adam)
+
+
 def compute_gae(values: jax.Array, rewards: jax.Array, dones: jax.Array, last_value: jax.Array, gamma: float, gae_lambda: float):
 	"""(time, n_envs) arrays; dones[t] ends the episode after step t (no bootstrap). Returns advantages and returns."""
 
@@ -461,7 +472,8 @@ def make_update(seq_env: GoalSequenceEnv, nets: MAPPONetworks, config: MAPPOConf
                 legibility: Optional[GoalLegibilityReward] = None) -> Callable:
 	"""
 	update(runner, key) -> (runner, metrics): one rollout and the PPO epochs on it. With legibility the leader's advantages come from the
-	legibility reward and its own critic (nets.legible), the followers' from the team reward.
+	legibility reward and its own critic (nets.legible), the followers' from the team reward. In the first config.critic_warmup updates the
+	actors do not change.
 	"""
 	if nets.legible != (legibility is not None):
 		raise ValueError('A legibility reward needs networks with legible=True, and the other way around')
@@ -510,7 +522,7 @@ def make_update(seq_env: GoalSequenceEnv, nets: MAPPONetworks, config: MAPPOConf
 	def normalize_adv(advantages):
 		return (advantages - advantages.mean()) / (advantages.std() + 1e-8)
 
-	def loss_fn(params, batch: Transition, h_leader, h_follower, advantages, targets, leader_advantages, leader_targets, ent_coef):
+	def loss_fn(params, batch: Transition, h_leader, h_follower, advantages, targets, leader_advantages, leader_targets, ent_coef, actor_weight):
 		_, _, logits = nets.policy_logits(params, h_leader, h_follower, batch.actor_obs, batch.resets)
 		log_probs, entropy = categorical_log_probs(logits, batch.actions)
 		ratio = jnp.exp(log_probs - batch.log_probs)
@@ -520,7 +532,7 @@ def make_update(seq_env: GoalSequenceEnv, nets: MAPPONetworks, config: MAPPOConf
 		pg_loss = -jnp.minimum(ratio * adv, jnp.clip(ratio, 1.0 - config.clip_eps, 1.0 + config.clip_eps) * adv).mean()
 		value_loss = 0.5 * ((nets.value(params, batch.state, batch.extras) - targets) ** 2).mean()
 		entropy = entropy.mean()
-		total = pg_loss + config.vf_coef * value_loss - ent_coef * entropy
+		total = actor_weight * (pg_loss - ent_coef * entropy) + config.vf_coef * value_loss
 		approx_kl = ((ratio - 1.0) - jnp.log(ratio)).mean()
 		clip_frac = (jnp.abs(ratio - 1.0) > config.clip_eps).mean()
 		info = {'pg_loss': pg_loss, 'value_loss': value_loss, 'entropy': entropy, 'approx_kl': approx_kl, 'clip_frac': clip_frac}
@@ -551,19 +563,26 @@ def make_update(seq_env: GoalSequenceEnv, nets: MAPPONetworks, config: MAPPOConf
 		progress = runner.update_idx / max(config.n_updates - 1, 1)
 		ent_coef = config.ent_coef + (config.ent_coef_final - config.ent_coef) * jnp.minimum(progress, 1.0)
 		h_follower0 = h_follower0.reshape((n_envs, n_agents - 1, -1))
+		actor_weight, start_state = 1.0, runner.train_state
+		if config.critic_warmup > 0:
+			actor_weight = (runner.update_idx >= config.critic_warmup).astype(jnp.float32)
+			# The zero gradients of the warm-up would make the actors' first Adam steps several times the learning rate
+			first = runner.update_idx == config.critic_warmup
+			start_state = start_state.replace(opt_state=jax.tree_util.tree_map(lambda new, old: jnp.where(first, new, old), reset_adam(start_state.opt_state),
+			                                                                   start_state.opt_state))
 
 		def minibatch(train_state, idx):
 			batch, adv, target, leader_adv, leader_target = jax.tree_util.tree_map(lambda x: x[:, idx], (traj, advantages, targets, leader_advantages,
 			                                                                                             leader_targets))
 			(_, info), grads = grad_fn(train_state.params, batch, h_leader0[idx], h_follower0[idx].reshape((envs_per_mb * (n_agents - 1), -1)),
-			                           adv, target, leader_adv, leader_target, ent_coef)
+			                           adv, target, leader_adv, leader_target, ent_coef, actor_weight)
 			return train_state.apply_gradients(grads=grads), info
 
 		def epoch(train_state, k):
 			perm = jax.random.permutation(k, n_envs).reshape((config.minibatches, envs_per_mb))
 			return jax.lax.scan(minibatch, train_state, perm)
 
-		train_state, infos = jax.lax.scan(epoch, runner.train_state, jax.random.split(k_epochs, config.epochs))
+		train_state, infos = jax.lax.scan(epoch, start_state, jax.random.split(k_epochs, config.epochs))
 		metrics = {key: value.sum() for key, value in stats.items()}
 		metrics.update({key: value.mean() for key, value in infos.items()})
 		metrics['ent_coef'] = ent_coef
@@ -678,6 +697,45 @@ def save_models(params: Dict, model_dir: Path, model_config: Dict, logger: Optio
 def load_models(model_dir: Path, template: Dict, name: str = MODEL_NAME, roles=ROLES) -> Dict:
 	"""Parameters saved by save_models, restored into the structure of template (e.g. MAPPONetworks.init_params)."""
 	return {role: flax.serialization.from_bytes(template[role], (Path(model_dir) / ('%s_%s.model' % (name, role))).read_bytes()) for role in roles}
+
+
+def read_bootstrap_models(model_dir: Path, roles, name: str = MODEL_NAME) -> Dict:
+	"""
+	Curriculum learning: role -> {parameter name: value} of the team saved by save_models in model_dir. A leader critic missing there is
+	replaced with the team's critic.
+	"""
+	sources = {}
+	for role in roles:
+		path = Path(model_dir) / ('%s_%s.model' % (name, role))
+		if role == LEADER_CRITIC and not path.is_file():
+			path = Path(model_dir) / ('%s_critic.model' % name)
+		if not path.is_file():
+			raise FileNotFoundError('Curriculum model %s not found' % path)
+		sources[role] = flax.traverse_util.flatten_dict(flax.serialization.msgpack_restore(path.read_bytes()), sep='/')
+	return sources
+
+
+def bootstrap_params(sources: Dict, params: Dict, partial: bool = False) -> Tuple[Dict, Dict]:
+	"""
+	Curriculum learning: params (e.g. MAPPONetworks.init_params) with the values in sources (read_bootstrap_models). Parameters that do not
+	exist there with the same shape (another architecture or observation size) raise a ValueError, or keep their values if partial; every
+	role must take at least one anyway.
+
+	:return: new parameters, {role: names of the parameters that kept their values} (only the roles with any)
+	"""
+	new_params, kept = {}, {}
+	for role, values in params.items():
+		source, target = sources[role], flax.traverse_util.flatten_dict(flax.serialization.to_state_dict(values), sep='/')
+		missing = [key for key, value in target.items() if key not in source or source[key].shape != value.shape]
+		if missing and not partial:
+			raise ValueError('The %s of the curriculum models has other parameters than the one to train: %s' % (role, ', '.join(missing)))
+		if len(missing) == len(target):
+			raise ValueError('The %s of the curriculum models has no parameter in common with the one to train' % role)
+		merged = {key: value if key in missing else jnp.asarray(source[key], value.dtype) for key, value in target.items()}
+		new_params[role] = flax.serialization.from_state_dict(values, flax.traverse_util.unflatten_dict(merged, sep='/'))
+		if missing:
+			kept[role] = missing
+	return new_params, kept
 
 
 def load_model_config(model_dir: Path, name: str = MODEL_NAME) -> Dict:

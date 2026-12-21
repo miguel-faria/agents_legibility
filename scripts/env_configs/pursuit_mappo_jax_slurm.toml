@@ -35,6 +35,10 @@ USE_GPU = true
 USE_TENSORBOARD = true
 RESTART = false
 CHECKPOINT_DIR = ""            # with RESTART: directory with mappo.checkpoint, relative to the configuration's model directory or absolute
+CURRICULUM = "none"            # initial models: "none" (random), "optimal" (best GOAL_ACCESS = "leader" team of the same configuration, trained on
+                               # the task reward), "best" (best team of this variant, to improve it) or "path" (CURRICULUM_PATH)
+CURRICULUM_PATH = ""           # with "path": directory with the mappo_*.model files, relative to the models directory or absolute
+CRITIC_WARMUP = 10             # with a curriculum: first updates that train only the critics, so that they adapt before the actors change
 DEBUG = false
 PRECOMP_FRAC = 0.5
 SEEDS = [20261205, 20261206, 20261207, 20261208, 20261209, 20261210, 20261211, 20261212, 20261213, 20261214]

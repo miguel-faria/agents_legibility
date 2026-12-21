@@ -39,7 +39,7 @@ import wandb
 
 from dl_algos.dqn import DQNetwork, EPS_TYPE
 from dl_envs.lb_foraging_jax import LBForagingJax
-from dl_utilities.performance_records import read_performance, update_performance
+from dl_utilities.performance_records import empty_seed_record, read_seed_records, record_seed_result, seed_trained, seeds_to_train
 from trainers.lb_jax_common import (make_eps_fn, MODEL_SUFFIX, BufferState, TrainCarry, init_buffer, buffer_add, eps_schedule, make_q_values, greedy_random_ties,
                                     make_loss, make_update, make_train_chunk, make_evaluate, save_model, load_checkpoint, train_lb_model)
 from itertools import product
@@ -242,7 +242,8 @@ def main():
 	             ('train_performances%s_%sa%s%s_jax.yaml' % ('_vdn' if use_vdn else '', str(n_agents), '_mixed' if not force_coop else '', layout_suffix)))
 	field_idx = str(field_size[0]) + 'x' + str(field_size[1])
 	food_idx = str(n_foods_spawn) + '-food'
-	train_acc = read_performance(perf_file, [field_idx, food_idx], {}) or {}
+	# Per-seed record of each location (performance_records.record_seed_result)
+	train_acc = read_seed_records(perf_file, [field_idx, food_idx])
 
 	with open(data_dir / 'configs' / 'layouts' / 'lb_foraging' / 'field_configs.yaml') as file:
 		config_params = yaml.safe_load(file)
@@ -254,7 +255,7 @@ def main():
 		locs_train = []
 		for loc in food_locs:
 			key = '%s, %s' % (loc[0], loc[1])
-			if key not in train_acc or train_acc[key] < train_thresh:
+			if seeds_to_train(train_acc.get(key, empty_seed_record()), seeds, train_thresh):
 				locs_train += [loc]
 	if len(food_locs) != n_foods:
 		print('The JAX environment needs one observation slot per food location: --n-food is %d but the %s layout has %d locations'
@@ -325,6 +326,9 @@ def main():
 	if len(locs_train) > 0:
 		try:
 			for seed in seeds:
+				if all(seed_trained(train_acc.get('%s, %s' % (loc[0], loc[1]), empty_seed_record()), seed, train_thresh) for loc in locs_train):
+					logger.info('Seed %d already reached %.3f for every location, skipping' % (seed, train_thresh))
+					continue
 				logger.info('Starting training for seed: %d' % seed)
 				wandb_run = wandb.init(
 					project='lb-foraging-optimal', entity='miguel-faria',
@@ -362,6 +366,9 @@ def main():
 				Path.mkdir(model_path / str(seed) / start_time, parents=True, exist_ok=True)
 				logger.info('Starting training for different food locations')
 				for loc in locs_train:
+					if seed_trained(train_acc.get('%s, %s' % (loc[0], loc[1]), empty_seed_record()), seed, train_thresh):
+						logger.info('Seed %d already reached %.3f for location %d, %d, skipping' % (seed, train_thresh, loc[0], loc[1]))
+						continue
 					logger.info('Training for location: %d, %d' % (loc[0], loc[1]))
 					objective = env.objective_index(loc)
 					tracker_panel = 'l%dx%d-%df-t%dx%d' % (field_size[0], field_size[1], n_foods_spawn, loc[0], loc[1])
@@ -427,24 +434,19 @@ def main():
 						wandb.log({tracker_panel + "-charts/performance/test_success_rate": tests_passed / N_TESTS,
 						           tracker_panel + "-charts/control/iteration": trained_episodes})
 
-					loc_key = '%s, %s' % (loc[0], loc[1])
-					if (tests_passed / N_TESTS) > train_acc.get(loc_key, 0.0):
+					logger.info('Recording seed %d results for location %dx%d' % (seed, loc[0], loc[1]))
+					if record_seed_result(perf_file, [field_idx, food_idx, '%s, %s' % (loc[0], loc[1])], seed, start_time, tests_passed / N_TESTS):
 						logger.info('Updating best model for current loc')
 						Path.mkdir(model_path.absolute() / 'best', parents=True, exist_ok=True)
 						save_model(agent_dqn, 'food_%dx%d' % (loc[0], loc[1]), model_path.absolute() / 'best', logger)
-						train_acc[loc_key] = tests_passed / N_TESTS
 
 					del agent_dqn
 					gc.collect()
-
-					logger.info('Updating best training performances record with %dx%d results' % (loc[0], loc[1]))
-					update_performance(perf_file, [field_idx, food_idx], train_acc)
 
 				wandb_run.finish()
 
 		except KeyboardInterrupt:
 			logger.info('Caught keyboard interrupt, cleaning up and closing.')
-			update_performance(perf_file, [field_idx, food_idx], train_acc)
 
 		finally:
 			wandb.finish()

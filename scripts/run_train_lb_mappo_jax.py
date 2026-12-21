@@ -5,12 +5,10 @@ number of foods spawned in ENV.LIMITS. Examples: scripts/env_configs/lb_mappo_ja
 The run loop and command builder are those of run_train_lb_vdn_single_dqn.py, the tables shared by every environment are in mappo_config.py.
 """
 if __package__:
-	from .lb_dqn_config import load_config as load_toml_config
-	from .mappo_config import GOAL_ACCESS, check_mappo_config, mappo_schema, shared_args
+	from .mappo_config import GOAL_ACCESS, check_mappo_config, load_toml_config, mappo_schema, shared_args
 	from .run_train_lb_vdn_single_dqn import OBS_LAYOUTS, TRAINERS_DIR, trainer_command, main as launch
 else:
-	from lb_dqn_config import load_config as load_toml_config
-	from mappo_config import GOAL_ACCESS, check_mappo_config, mappo_schema, shared_args
+	from mappo_config import GOAL_ACCESS, check_mappo_config, load_toml_config, mappo_schema, shared_args
 	from run_train_lb_vdn_single_dqn import OBS_LAYOUTS, TRAINERS_DIR, trainer_command, main as launch
 
 

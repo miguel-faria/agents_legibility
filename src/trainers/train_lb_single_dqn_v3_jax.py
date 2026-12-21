@@ -30,7 +30,7 @@ import optax
 import wandb
 
 from dl_algos.dqn import DQNetwork, EPS_TYPE
-from dl_utilities.performance_records import read_performance, update_performance
+from dl_utilities.performance_records import read_seed_record, record_seed_result, seed_trained, seeds_to_train
 from trainers.lb_jax_common import (make_eps_fn, make_q_values, make_loss, make_update, make_train_chunk, make_evaluate_policy, greedy_random_ties, eps_schedule,
                                     save_model, load_checkpoint, train_lb_model, log_tests, add_jax_args, check_positive, parse_field, load_food_locs,
                                     load_architecture, setup_logging, obs_storage_dtype, make_envs, curriculum_model_path, configure_jax)
@@ -173,7 +173,8 @@ def main():
 	             ('train_performances%s_%sa%s%s_all_foods_jax.yaml' % ('_vdn' if use_vdn else '', str(n_agents), '_mixed' if not force_coop else '', layout_suffix)))
 	field_idx = '%dx%d' % field_size
 	food_idx = str(n_foods_spawn) + '-food'
-	train_acc = read_performance(perf_file, [field_idx, food_idx], 0.0)
+	# Per-seed record of the all-foods model (performance_records.record_seed_result)
+	train_acc = read_seed_record(perf_file, [field_idx, food_idx])
 
 	food_locs = load_food_locs(data_dir, field_size)
 	if len(food_locs) != n_foods:
@@ -212,12 +213,15 @@ def main():
 	                                random_objective=True)
 	logger.info('Observation shape per agent: %s, %d parallel environments, %d steps per chunk' % (str(obs_shape), n_envs, args.chunk_steps))
 
-	if train_acc >= args.min_train_performance:
-		logger.info('Recorded performance %.3f is already above %.3f, nothing to train' % (train_acc, args.min_train_performance))
+	if not seeds_to_train(train_acc, seeds, args.min_train_performance):
+		logger.info('Every seed already reached %.3f, nothing to train' % args.min_train_performance)
 		return
 
 	try:
 		for seed in seeds:
+			if seed_trained(train_acc, seed, args.min_train_performance):
+				logger.info('Seed %d already reached %.3f, skipping' % (seed, args.min_train_performance))
+				continue
 			logger.info('Starting training for seed: %d' % seed)
 			wandb_run = wandb.init(
 					project='lb-foraging-optimal', entity='miguel-faria',
@@ -285,21 +289,18 @@ def main():
 			if use_tracker:
 				wandb.log({tracker_panel + "-charts/performance/test_success_rate": tests_passed / N_TESTS, tracker_panel + "-charts/control/iteration": trained_episodes})
 
-			if (tests_passed / N_TESTS) > train_acc:
+			logger.info('Recording seed %d results' % seed)
+			if record_seed_result(perf_file, [field_idx, food_idx], seed, start_time, tests_passed / N_TESTS):
 				logger.info('Updating best model')
 				Path.mkdir(model_path.absolute() / 'best', parents=True, exist_ok=True)
 				save_model(agent_dqn, MODEL_NAME, model_path.absolute() / 'best', logger)
-				train_acc = tests_passed / N_TESTS
 
 			del agent_dqn
 			gc.collect()
-			logger.info('Updating best training performances record')
-			update_performance(perf_file, [field_idx, food_idx], train_acc)
 			wandb_run.finish()
 
 	except KeyboardInterrupt:
 		logger.info('Caught keyboard interrupt, cleaning up and closing.')
-		update_performance(perf_file, [field_idx, food_idx], train_acc)
 
 	finally:
 		wandb.finish()

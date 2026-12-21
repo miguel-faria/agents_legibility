@@ -33,7 +33,7 @@ import optax
 import wandb
 
 from dl_algos.dqn import DQNetwork, load_model_parameters
-from dl_utilities.performance_records import read_performance, update_performance
+from dl_utilities.performance_records import read_seed_record, record_seed_result, seed_trained, seeds_to_train
 from trainers.lb_jax_common import make_eps_fn, make_q_values, save_model, load_checkpoint, parse_field, load_architecture, setup_logging, configure_jax, init_q_params, MODEL_SUFFIX
 from trainers.pursuit_jax_common import (make_envs, make_evaluate, log_tests, make_pursuit_legible_update, make_legible_train_chunk, make_legible_act,
                                          train_legible_model, model_name, models_root, performance_file, curriculum_model_path, add_common_args, check_args,
@@ -106,7 +106,8 @@ def main():
 	optim_file = models_root(models_dir, 'single', args.opt_vdn, field_size, n_hunters, prey_type) / 'best' / (model_name(n_preys) + MODEL_SUFFIX + '.model')
 	perf_file = performance_file(data_dir, True, prey_type, use_vdn)
 	perf_keys = ['%dx%d' % field_size, '%d-hunters' % n_hunters, '%d-preys' % n_preys]
-	train_acc = read_performance(perf_file, perf_keys, 0.0)
+	# Per-seed record of this number of preys (performance_records.record_seed_result)
+	train_acc = read_seed_record(perf_file, perf_keys)
 
 	architecture = load_architecture(data_dir, args.architecture)
 	if architecture is None:
@@ -148,13 +149,16 @@ def main():
 	logger.info('Observation shape per hunter: %s, %d parallel environments, %d steps per chunk, %d legible hunters' % (str(obs_shape), n_envs, args.chunk_steps,
 	                                                                                                                    n_leg_agents))
 
-	if train_acc > args.min_train_performance:
-		logger.info('Recorded performance %.3f is already above %.3f, nothing to train' % (train_acc, args.min_train_performance))
+	if not seeds_to_train(train_acc, seeds, args.min_train_performance):
+		logger.info('Every seed already reached %.3f, nothing to train' % args.min_train_performance)
 		return
 
 	name = model_name(n_preys)
 	try:
 		for seed in seeds:
+			if seed_trained(train_acc, seed, args.min_train_performance):
+				logger.info('Seed %d already reached %.3f, skipping' % (seed, args.min_train_performance))
+				continue
 			logger.info('Starting training for seed: %d' % seed)
 			wandb_run = wandb.init(
 					project='pursuit-legible', entity='miguel-faria',
@@ -229,21 +233,18 @@ def main():
 			if use_tracker:
 				wandb.log({tracker_panel + "-charts/performance/test_success_rate": tests_passed / N_TESTS, tracker_panel + "-charts/control/iteration": trained_episodes})
 
-			if (tests_passed / N_TESTS) > train_acc:
+			logger.info('Recording seed %d results' % seed)
+			if record_seed_result(perf_file, perf_keys, seed, start_time, tests_passed / N_TESTS):
 				logger.info('Updating best model')
 				Path.mkdir(model_root.absolute() / 'best', parents=True, exist_ok=True)
 				save_model(agent_dqn, name, model_root.absolute() / 'best', logger)
-				train_acc = tests_passed / N_TESTS
 
 			del agent_dqn
 			gc.collect()
-			logger.info('Updating best training performances record')
-			update_performance(perf_file, perf_keys, train_acc)
 			wandb_run.finish()
 
 	except KeyboardInterrupt:
 		logger.info('Caught keyboard interrupt, cleaning up and closing.')
-		update_performance(perf_file, perf_keys, train_acc)
 
 	finally:
 		wandb.finish()

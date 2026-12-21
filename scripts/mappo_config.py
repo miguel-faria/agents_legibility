@@ -7,9 +7,9 @@ import shlex
 from types import SimpleNamespace
 
 if __package__:
-	from .lb_dqn_config import load_config as load_toml_config
+	from .lb_dqn_config import load_config
 else:
-	from lb_dqn_config import load_config as load_toml_config
+	from lb_dqn_config import load_config
 
 
 GOAL_ACCESS = ('leader', 'both', 'none')
@@ -24,6 +24,9 @@ TRAIN_TABLE = {
 	'USE_SHELL': bool, 'DATA_DIR': str, 'TRACKER_DIR': str, 'LOGS_DIR': str, 'MODELS_DIR': str, 'TRAIN_THRESH': float,
 }
 JAX_TABLE = {'N_ENVS': int, 'ROLLOUT_STEPS': int, 'UPDATES_PER_CHUNK': int}
+# Keys of [TRAIN] that may be left out, with their defaults
+CURRICULUM_KEYS = {'CURRICULUM': (str, 'none'), 'CURRICULUM_PATH': (str, ''), 'CRITIC_WARMUP': (int, 10)}
+CURRICULUM_CHOICES = {'CURRICULUM': ('none', 'optimal', 'best', 'path')}
 LEGIBILITY_TABLE = {'LEG_REWARD': str, 'BETA': float, 'TEMP': float, 'REFERENCE': str}
 LEGIBILITY_CHOICES = {'GOAL_ACCESS': ('leader',), 'LEG_REWARD': ('simple', 'reward', 'info'), 'REFERENCE': ('both', 'leader')}
 
@@ -31,6 +34,11 @@ LEGIBILITY_CHOICES = {'GOAL_ACCESS': ('leader',), 'LEG_REWARD': ('simple', 'rewa
 def mappo_schema(env_table: dict, mappo_table: dict = None) -> dict:
 	"""Schema of a launcher: the shared tables plus [ENV] and the environment's own keys of [MAPPO]."""
 	return {'MAPPO': {**MAPPO_TABLE, **(mappo_table or {})}, 'TRAIN': TRAIN_TABLE, 'JAX': JAX_TABLE, 'ENV': env_table}
+
+
+def load_toml_config(path, schema: dict, choices: dict) -> SimpleNamespace:
+	"""Configuration of a MAPPO launcher: lb_dqn_config.load_config with the optional curriculum settings."""
+	return load_config(path, schema, {**choices, **CURRICULUM_CHOICES}, optional={'TRAIN': CURRICULUM_KEYS})
 
 
 def check_mappo_config(config: SimpleNamespace) -> SimpleNamespace:
@@ -44,6 +52,12 @@ def check_mappo_config(config: SimpleNamespace) -> SimpleNamespace:
 		raise ValueError('TRAIN.OBJECTIVES and TRAIN.EVAL_EVERY cannot be negative')
 	if config.RESTART and not config.CHECKPOINT_DIR:
 		raise ValueError('TRAIN.RESTART needs TRAIN.CHECKPOINT_DIR')
+	if (config.CURRICULUM == 'path') != bool(config.CURRICULUM_PATH):
+		raise ValueError('TRAIN.CURRICULUM = "path" and TRAIN.CURRICULUM_PATH must be used together')
+	if config.CURRICULUM != 'none' and config.RESTART:
+		raise ValueError('TRAIN.CURRICULUM sets the initial models, it cannot be used with TRAIN.RESTART')
+	if config.CRITIC_WARMUP < 0:
+		raise ValueError('TRAIN.CRITIC_WARMUP cannot be negative')
 	return config
 
 
@@ -73,6 +87,8 @@ def shared_args(config: SimpleNamespace) -> str:
 			 (" --test-sample" if config.TEST_SAMPLE else "") + (" --gpu" if config.USE_GPU else "") +
 			 (" --tensorboard" if config.USE_TENSORBOARD else "") + (" --debug" if config.DEBUG else "") +
 			 (" --restart --restart-info %s" % shlex.quote(config.CHECKPOINT_DIR) if config.RESTART else "") +
+			 (" --curriculum %s --critic-warmup %d" % (config.CURRICULUM, config.CRITIC_WARMUP) if config.CURRICULUM != 'none' else "") +
+			 (" --curriculum-path %s" % shlex.quote(config.CURRICULUM_PATH) if config.CURRICULUM_PATH else "") +
 			 (" --models-dir %s" % shlex.quote(config.MODELS_DIR) if config.MODELS_DIR else "") +
 			 (" --data-dir %s" % shlex.quote(config.DATA_DIR) if config.DATA_DIR else "") +
 			 (" --logs-dir %s" % shlex.quote(config.LOGS_DIR) if config.LOGS_DIR else "") +

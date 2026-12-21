@@ -43,6 +43,10 @@ USE_GPU = true
 USE_TENSORBOARD = true         # wandb tracking: log in first, or run with WANDB_MODE=offline
 RESTART = false
 CHECKPOINT_DIR = ""            # with RESTART: directory with mappo.checkpoint, relative to the configuration's model directory or absolute
+CURRICULUM = "none"            # initial models: "none" (random), "optimal" (best GOAL_ACCESS = "leader" team of the same configuration, trained on
+                               # the task reward), "best" (best team of this variant, to improve it) or "path" (CURRICULUM_PATH)
+CURRICULUM_PATH = ""           # with "path": directory with the mappo_*.model files, relative to the models directory or absolute
+CRITIC_WARMUP = 10             # with a curriculum: first updates that train only the critics, so that they adapt before the actors change
 DEBUG = false
 PRECOMP_FRAC = 0.5             # share of the 8 GB GPU preallocated by JAX
 SEEDS = [20261205]             # first seed of pursuit_mappo_jax_slurm.toml

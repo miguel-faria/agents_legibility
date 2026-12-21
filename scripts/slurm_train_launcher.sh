@@ -7,9 +7,9 @@
 #                                             [--jax] [--toml <toml>]
 # The options are those of run_train_dqn_slurm_conda.sh (see there; --option=value also works): --algo defaults to dqn,
 # --agent is required with dqn and optional with mappo (default optimal). With --jax the vectorised JAX trainers are used
-# (run_train_lb_vdn_{single,legible}_dqn_jax.py, run_train_pursuit_{single,legible}_vdn_dqn_jax.py, run_train_{lb,pursuit,overcooked}_mappo[_legible]_jax.py);
-# without it, the NumPy ones. LB-Foraging and JAX Pursuit jobs run run_train_dqn_slurm_conda.sh (to which the options are
-# passed), NumPy Pursuit jobs run_train_pursuit_{single,legible}_vdn_slurm_conda.sh (which take no TOML). --toml is required
+# (run_train_lb_vdn_{single,legible}_dqn_jax.py, run_train_{pursuit,overcooked}_{single,legible}_vdn_dqn_jax.py, run_train_{lb,pursuit,overcooked}_mappo[_legible]_jax.py);
+# without it, the NumPy ones. LB-Foraging, JAX Pursuit and Overcooked jobs run run_train_dqn_slurm_conda.sh (to which the
+# options are passed), NumPy Pursuit jobs run_train_pursuit_{single,legible}_vdn_slurm_conda.sh (which take no TOML). --toml is required
 # for LB-Foraging optimal DQN, with and without --jax.
 #
 # Examples (from the repository root):
@@ -21,6 +21,8 @@
 #   bash scripts/slurm_train_launcher.sh --env lb_foraging --agent legible --algo mappo --jax
 #   bash scripts/slurm_train_launcher.sh --env pursuit --algo mappo --jax
 #   bash scripts/slurm_train_launcher.sh --env overcooked --agent legible --algo mappo --jax
+#   bash scripts/slurm_train_launcher.sh --env overcooked --agent optimal --jax
+#   bash scripts/slurm_train_launcher.sh --env overcooked --agent legible --jax
 #   bash scripts/slurm_train_launcher.sh --env pursuit --agent optimal
 #   bash scripts/slurm_train_launcher.sh --env pursuit --agent legible
 #   bash scripts/slurm_train_launcher.sh --env pursuit --agent optimal --jax
@@ -89,10 +91,10 @@ if [ -z "$agent_type" ]; then
   exit 1
 fi
 
-# LB-Foraging and JAX Pursuit go through run_train_dqn_slurm_conda.sh, which is told which launcher to run; the NumPy
+# LB-Foraging, JAX Pursuit and Overcooked go through run_train_dqn_slurm_conda.sh, which is told which launcher to run; the NumPy
 # Pursuit trainers have their own wrappers.
 case "$env_name:$agent_type:$algo:$variant" in
-  lb_foraging:optimal:dqn:*|lb_foraging:legible:dqn:*|pursuit:optimal:dqn:jax|pursuit:legible:dqn:jax)
+  lb_foraging:optimal:dqn:*|lb_foraging:legible:dqn:*|pursuit:optimal:dqn:jax|pursuit:legible:dqn:jax|overcooked:optimal:dqn:jax|overcooked:legible:dqn:jax)
     job_script=run_train_dqn_slurm_conda.sh
     job_name="train_${env_name}_vdn_${agent_type}"
     wrapper_args=(--env "$env_name" --agent "$agent_type" --algo dqn)

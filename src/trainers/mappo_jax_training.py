@@ -8,6 +8,9 @@ Training runs --total-steps environment steps (rounded up to whole updates of --
 updates per jitted call, logging between chunks. Each seed's models are then tested on N_TESTS episodes (greedy actions unless
 --test-sample) and kept as the best models when they beat the recorded success rate.
 
+Curriculum learning: --curriculum starts the team from the models of another one (the optimal team, the best one of the same variant or any
+directory) instead of random parameters, after --critic-warmup updates in which only the critics learn.
+
 Files in <models of the configuration>/<seed>/<timestamp>/ and best/: mappo_{leader,follower,critic}.model (and
 mappo_leader_critic.model with --legible), mappo_config.yaml and mappo.checkpoint.
 """
@@ -23,11 +26,11 @@ import jax
 import wandb
 
 from dataclasses import dataclass, field
-from dl_utilities.performance_records import read_performance, update_performance
+from dl_utilities.performance_records import read_seed_record, record_seed_result, seed_trained, seeds_to_train
 from trainers.lb_jax_common import check_positive, load_architecture, setup_logging
 from trainers.mappo_jax_common import (GOAL_ACCESS, LEGIBLE_REWARDS, MODEL_NAME, GoalSequenceEnv, MAPPONetworks, MAPPOConfig, GoalLegibilityReward,
                                        make_optimizer, make_update, make_train_chunk, init_runner, make_evaluate, save_models, load_models,
-                                       load_model_config, save_checkpoint, load_checkpoint, summarize_tests, as_reset_arg)
+                                       load_model_config, read_bootstrap_models, bootstrap_params, save_checkpoint, load_checkpoint, summarize_tests, as_reset_arg)
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -40,6 +43,8 @@ MIN_TRAIN_PERFORMANCE = 0.9
 LEGIBLE = 'legible'
 VARIANT_SUFFIX = {'leader': '', 'both': '_informed', 'none': '_blind', LEGIBLE: '_legible'}		# goal access, or LEGIBLE
 REFERENCES = ('both', 'leader')
+OPTIMAL = 'leader'					# variant of the optimal team, trained on the task reward only
+CURRICULUMS = ('none', 'optimal', 'best', 'path')
 
 
 @dataclass
@@ -103,6 +108,16 @@ def add_mappo_args(parser: argparse.ArgumentParser, objectives_help: str) -> Non
 	parser.add_argument('--reference', dest='reference', type=str, default='both', choices=REFERENCES,
 						help='Variant whose best leader gives the probabilities: both (follower sees the goal too) or leader (the baseline)')
 
+	# Curriculum learning params
+	parser.add_argument('--curriculum', dest='curriculum', type=str, default='none', choices=CURRICULUMS,
+						help='Initial models: none (random), optimal (best team trained on the task reward with --goal-access leader for the same '
+						     'configuration), best (best team of the variant to train, to improve it) or path (--curriculum-path)')
+	parser.add_argument('--curriculum-path', dest='curriculum_path', type=str, default='',
+						help='With --curriculum path: directory with the mappo_*.model files, relative to the models directory or absolute. Layers with '
+						     'another shape there (e.g. another layout) start from random parameters')
+	parser.add_argument('--critic-warmup', dest='critic_warmup', type=int, default=10,
+						help='With --curriculum: first updates in which only the critics are trained, to adapt to the rewards before the actors change')
+
 	# Train parameters
 	parser.add_argument('--total-steps', dest='total_steps', type=int, required=True, help='Environment steps of training (rounded up to whole updates)')
 	parser.add_argument('--n-envs', dest='n_envs', type=int, default=64, help='Number of environments stepped in parallel with vmap')
@@ -147,6 +162,14 @@ def check_mappo_args(args: argparse.Namespace) -> Optional[str]:
 		return '--beta and --legibility-temp must be positive'
 	if args.restart_train and not args.restart_info:
 		return '--restart needs --restart-info <checkpoint_dir>'
+	if (args.curriculum == 'path') != bool(args.curriculum_path):
+		return '--curriculum path and --curriculum-path must be used together'
+	if args.curriculum != 'none':
+		if args.restart_train:
+			return '--curriculum sets the initial models, it cannot be used with --restart'
+		n_updates = math.ceil(args.total_steps / (args.n_envs * args.rollout_steps))
+		if not 0 <= args.critic_warmup < n_updates:
+			return '--critic-warmup (%d) must be between 0 and the number of updates (%d)' % (args.critic_warmup, n_updates)
 	return None
 
 
@@ -177,6 +200,18 @@ def load_reference(reference_dir: Path, expected: dict, sample_obs):
 	                     config['leader_gru'], config['follower_gru'], config['cnn_properties'] if config['cnn'] else None)
 	template = nets.init_params(jax.random.PRNGKey(0), sample_obs)
 	return nets.leader, load_models(reference_dir, template, roles=('leader',))['leader']
+
+
+###########################
+### CURRICULUM LEARNING ###
+###########################
+def curriculum_dir(args: argparse.Namespace, task: MAPPOTask, models_dir: Path) -> Optional[Path]:
+	"""Directory of the models the training starts from, None for random parameters."""
+	if args.curriculum == 'none':
+		return None
+	if args.curriculum == 'path':
+		return Path(models_dir) / args.curriculum_path		# an absolute path replaces models_dir
+	return task.config_dir(OPTIMAL if args.curriculum == 'optimal' else variant_name(args)) / 'best'
 
 
 def log_chunk(logger, chunk_idx: int, runner, metrics, n_updates: int, start_time: float, use_tracker: bool, tracker_panel: str) -> None:
@@ -248,7 +283,7 @@ def run_training(args: argparse.Namespace, task: MAPPOTask, dirs: Tuple[Path, Pa
 	Train, test and store the models of every seed (see module docstring). check_architecture(cnn_properties): error message when the
 	convolutional layers do not fit the environment's observations.
 	"""
-	log_dir, data_dir, _ = dirs
+	log_dir, data_dir, models_dir = dirs
 	start_time = datetime.now().strftime("%Y%m%d-%H%M%S")
 	tracker_dir = args.tracker_dir if args.tracker_dir != '' else log_dir
 	seeds = args.seeds if args.seeds is not None else [RNG_SEED]
@@ -258,7 +293,8 @@ def run_training(args: argparse.Namespace, task: MAPPOTask, dirs: Tuple[Path, Pa
 	use_legibility = args.legible and task.n_episode_goals > 1
 	use_cnn, use_tracker = args.use_cnn, args.use_tensorboard
 	model_path = task.config_dir(variant)
-	train_acc = read_performance(task.perf_file, task.perf_keys, 0.0)
+	# Per-seed record of this configuration and variant (performance_records.record_seed_result)
+	train_acc = read_seed_record(task.perf_file, task.perf_keys)
 
 	architectures = {}
 	for role, name in (('actor', args.architecture), ('critic', args.critic_architecture or args.architecture)):
@@ -303,12 +339,29 @@ def run_training(args: argparse.Namespace, task: MAPPOTask, dirs: Tuple[Path, Pa
 		logger.info('Legible leader: %s reward, beta %.2f, temperature %.2f, reference leader %s' % (args.legible_reward, args.beta, args.temp, reference_dir))
 	elif args.legible:
 		logger.info('A single goal is possible: the leader is trained on the task reward')
+	initial_dir = curriculum_dir(args, task, models_dir)
+	if initial_dir is not None:
+		sample_obs, _ = seq_env.reset(jax.random.PRNGKey(0), as_reset_arg(task.reset_arg))
+		partial = args.curriculum == 'path'
+		try:
+			# Read once: with --curriculum best, a seed may replace these files before the next one starts
+			template = nets.init_params(jax.random.PRNGKey(0), sample_obs)
+			initial_models = read_bootstrap_models(initial_dir, template)
+			_, kept = bootstrap_params(initial_models, template, partial)
+		except (FileNotFoundError, ValueError) as error:
+			logger.error(str(error))
+			print(error)
+			return
+		logger.info('Curriculum learning (%s): starting from the models in %s, actors frozen for %d updates' % (args.curriculum, initial_dir, args.critic_warmup))
+		for role, names in kept.items():
+			logger.warning('Curriculum learning: random initial values for the %s\'s %s' % (role, ', '.join(names)))
 	steps_per_update = args.n_envs * args.rollout_steps
 	n_updates = math.ceil(args.total_steps / steps_per_update)
 	n_chunks = math.ceil(n_updates / args.updates_per_chunk)
 	config = MAPPOConfig(n_envs=args.n_envs, rollout_steps=args.rollout_steps, n_updates=n_updates, epochs=args.epochs, minibatches=args.minibatches,
 	                     gamma=args.gamma, gae_lambda=args.gae_lambda, clip_eps=args.clip_eps, vf_coef=args.vf_coef, ent_coef=args.ent_coef,
-	                     ent_coef_final=args.ent_coef_final, value_norm=not args.no_value_norm, greedy_tests=not args.test_sample)
+	                     ent_coef_final=args.ent_coef_final, value_norm=not args.no_value_norm, greedy_tests=not args.test_sample,
+	                     critic_warmup=args.critic_warmup if initial_dir is not None else 0)
 	tx = make_optimizer(args.learn_rate, args.max_grad_norm, n_updates * args.epochs * args.minibatches if args.anneal_lr else None)
 	train_chunk = make_train_chunk(make_update(seq_env, nets, config, task.obs_dtype, legibility), args.updates_per_chunk, n_updates)
 	evaluate = make_evaluate(task.test_seq_env, nets, N_TESTS, greedy=not args.test_sample)
@@ -320,17 +373,21 @@ def run_training(args: argparse.Namespace, task: MAPPOTask, dirs: Tuple[Path, Pa
 			'cnn_properties': [cnn_properties[0], list(cnn_properties[1]), [list(k) for k in cnn_properties[2]], [list(p) for p in cnn_properties[3]]]
 			if use_cnn else None,
 			'legible': {'reward': args.legible_reward, 'beta': args.beta, 'temp': args.temp, 'reference': args.reference} if use_legibility else None,
+			'curriculum': {'source': args.curriculum, 'models': str(initial_dir), 'critic_warmup': args.critic_warmup} if initial_dir is not None else None,
 	}
 	logger.info('Observation shape per agent: %s, critic state %s, %d objectives per episode' % (str(seq_env.obs_shape), str(seq_env.state_shape), n_objectives))
 	logger.info('%d updates of %d environment steps (%d environments x %d steps), %d per chunk' % (n_updates, steps_per_update, args.n_envs,
 	                                                                                                args.rollout_steps, args.updates_per_chunk))
 
-	if train_acc >= args.min_train_performance:
-		logger.info('Recorded performance %.3f is already above %.3f, nothing to train' % (train_acc, args.min_train_performance))
+	if not seeds_to_train(train_acc, seeds, args.min_train_performance):
+		logger.info('Every seed already reached %.3f, nothing to train' % args.min_train_performance)
 		return
 
 	try:
 		for seed in seeds:
+			if seed_trained(train_acc, seed, args.min_train_performance):
+				logger.info('Seed %d already reached %.3f, skipping' % (seed, args.min_train_performance))
+				continue
 			logger.info('Starting training for seed: %d' % seed)
 			wandb_run = wandb.init(
 					project=task.project, entity='miguel-faria',
@@ -343,6 +400,9 @@ def run_training(args: argparse.Namespace, task: MAPPOTask, dirs: Tuple[Path, Pa
 							"beta": args.beta if use_legibility else None,
 							"legibility_temp": args.temp if use_legibility else None,
 							"reference": args.reference if use_legibility else None,
+							"curriculum_learning": args.curriculum,
+							"curriculum_models": str(initial_dir) if initial_dir is not None else None,
+							"critic_warmup": config.critic_warmup,
 							"learning_rate": args.learn_rate,
 							"discount": args.gamma,
 							"gae_lambda": args.gae_lambda,
@@ -374,6 +434,11 @@ def run_training(args: argparse.Namespace, task: MAPPOTask, dirs: Tuple[Path, Pa
 			key = jax.random.PRNGKey(seed)
 			key, key_init = jax.random.split(key)
 			runner = init_runner(seq_env, nets, tx, args.n_envs, task.reset_arg, key_init, ref_params=ref_params)
+			if initial_dir is not None:
+				params, _ = bootstrap_params(initial_models, runner.train_state.params, partial)
+				runner = runner.replace(train_state=runner.train_state.replace(params=params))
+				results = summarize_tests(*jax.device_get(evaluate(params, jax.random.PRNGKey(TEST_RNG_SEED), as_reset_arg(task.reset_arg)))[:4])
+				logger.info('Initial models: test success rate %.3f, mean length %.1f' % (results['success_rate'], results['mean_length']))
 			if args.restart_train:
 				checkpoint_dir = Path(args.restart_info[0])
 				checkpoint_dir = checkpoint_dir if checkpoint_dir.is_absolute() else model_path.absolute() / checkpoint_dir
@@ -420,21 +485,18 @@ def run_training(args: argparse.Namespace, task: MAPPOTask, dirs: Tuple[Path, Pa
 				           tracker_panel + "-charts/performance/test_length": results['mean_length'],
 				           tracker_panel + "-charts/control/env_steps": int(runner.env_steps)})
 
-			if (tests_passed / N_TESTS) > train_acc:
+			logger.info('Recording seed %d results' % seed)
+			if record_seed_result(task.perf_file, task.perf_keys, seed, start_time, tests_passed / N_TESTS):
 				logger.info('Updating best model')
 				save_models(params, model_path.absolute() / 'best', dict(model_config, seed=seed), logger)
 				save_checkpoint(runner, model_path.absolute() / 'best')
-				train_acc = tests_passed / N_TESTS
 
 			del runner
 			gc.collect()
-			logger.info('Updating best training performances record')
-			update_performance(task.perf_file, task.perf_keys, train_acc)
 			wandb_run.finish()
 
 	except KeyboardInterrupt:
 		logger.info('Caught keyboard interrupt, cleaning up and closing.')
-		update_performance(task.perf_file, task.perf_keys, train_acc)
 
 	finally:
 		wandb.finish()

@@ -19,6 +19,7 @@ from pathlib import Path
 from scripts import run_test_mappo_collaboration as test_launcher
 from scripts import (run_train_overcooked_mappo_jax, run_train_overcooked_mappo_legible_jax, run_train_pursuit_mappo_jax,
                      run_train_pursuit_mappo_legible_jax)
+from scripts.mappo_config import CURRICULUM_KEYS
 from trainers import train_overcooked_mappo_jax, train_pursuit_mappo_jax
 
 
@@ -50,12 +51,38 @@ class TrainLauncherTests(unittest.TestCase):
 						self.assertIsNone(trainer.check_mappo_args(args))
 
 	def test_legible_configs_follow_the_baseline_ones(self):
-		for env, (baseline, legible, *_, allowed) in LAUNCHERS.items():
+		for env, (baseline, legible, *_, items) in LAUNCHERS.items():
+			allowed = {items, *CURRICULUM_KEYS}		# a legible team may start from the optimal one
 			for kind in ('local', 'slurm'):
 				with self.subTest(env=env, kind=kind):
 					base = vars(baseline.load_config(CONFIGS / ('%s_mappo_jax_%s.toml' % (env, kind))))
 					config = vars(legible.load_config(CONFIGS / ('%s_mappo_legible_jax_%s.toml' % (env, kind))))
-					self.assertEqual({k: v for k, v in config.items() if k in base and k != allowed}, {k: v for k, v in base.items() if k != allowed})
+					# The shaped rewards are not needed by a team that already delivers
+					ignored = allowed | ({'SHAPED_REWARD'} if config['CURRICULUM'] != 'none' else set())
+					self.assertEqual({k: v for k, v in config.items() if k in base and k not in ignored}, {k: v for k, v in base.items() if k not in ignored})
+
+	def test_curriculum_settings(self):
+		for env, (baseline, legible, trainer, item, *_) in LAUNCHERS.items():
+			for launcher, name in ((baseline, '%s_mappo_jax_local.toml'), (legible, '%s_mappo_legible_jax_local.toml')):
+				text = (CONFIGS / (name % env)).read_text()
+				keys = [line for line in text.splitlines() if line.startswith(('CURRICULUM', 'CRITIC_WARMUP'))]
+				self.assertEqual(len(keys), 3)
+				with tempfile.TemporaryDirectory() as tmp, self.subTest(config=name % env):
+					def load(*lines):
+						path = Path(tmp) / 'config.toml'
+						path.write_text(text.replace(keys[0], '\n'.join(lines)).replace(keys[1], '').replace(keys[2], ''))
+						return launcher.load_config(path)
+
+					args = lambda config: trainer.args_parser(shlex.split(launcher.build_command(config, item))[2:])
+					self.assertEqual(args(load()).curriculum, 'none')			# the keys are optional
+					parsed = args(load('CURRICULUM = "optimal"', 'CRITIC_WARMUP = 3'))
+					self.assertEqual((parsed.curriculum, parsed.curriculum_path, parsed.critic_warmup), ('optimal', '', 3))
+					parsed = args(load('CURRICULUM = "path"', 'CURRICULUM_PATH = "some dir/best"'))
+					self.assertEqual((parsed.curriculum, parsed.curriculum_path, parsed.critic_warmup), ('path', 'some dir/best', 10))
+					self.assertIsNone(trainer.check_mappo_args(parsed))
+					for lines in (('CURRICULUM = "other"',), ('CURRICULUM = "path"',), ('CURRICULUM_PATH = "x"',), ('CURRICULUM = "best"', 'CRITIC_WARMUP = -1')):
+						with self.assertRaises(ValueError):
+							load(*lines)
 
 	def test_environment_flags(self):
 		config = run_train_overcooked_mappo_jax.load_config(CONFIGS / 'overcooked_mappo_jax_local.toml')
@@ -73,7 +100,7 @@ class TrainLauncherTests(unittest.TestCase):
 			(run_train_pursuit_mappo_jax, 'pursuit_mappo_jax_local.toml', (('N_ENVS = 64', 'N_ENVS = 63'), ('N_CATCH = 2', 'N_CATCH = 3'), ('LIMITS = [1, 4]', 'LIMITS = [4, 1]'),
 			                                                                ('PREY_TYPE = "random"', 'PREY_TYPE = "fast"'), ('N_AGENTS = 2', 'N_AGENTS = 1'))),
 			(run_train_pursuit_mappo_legible_jax, 'pursuit_mappo_legible_jax_local.toml', (('GOAL_ACCESS = "leader"', 'GOAL_ACCESS = "both"'), ('TEMP = 1.0', 'TEMP = 0.0'))),
-			(run_train_overcooked_mappo_jax, 'overcooked_mappo_jax_local.toml', (('LAYOUTS = ["grounded_coord_simple", "grounded_coord_ring"]', 'LAYOUTS = []'),
+			(run_train_overcooked_mappo_jax, 'overcooked_mappo_jax_local.toml', (('LAYOUTS = ["grounded_coord_simple", "grounded_coord_ring", "fun_coordination", "demo_cook_simple"]', 'LAYOUTS = []'),
 			                                                                      ('SHAPED_REWARD_STEPS = 4000000', 'SHAPED_REWARD_STEPS = 0'))),
 		)
 		with tempfile.TemporaryDirectory() as tmp:
