@@ -8,8 +8,9 @@ N_TESTS = 250         # Total number of test runs
 MODE = 2              # Team composition: 0 optimal leader and follower, 2 legible leader with optimal follower (see --mode)
 START_RUN = 0         # First run: 0 overwrites the results CSV, a later run appends to it
 TESTS_PER_JOB = 10    # Runs per chained Slurm job
-JAX = false           # true: models of the JAX trainers (models/lb_coop_[single|legible]_jax[_vdn]_dqn/), results in "*_jax.csv" files (optional, default false)
+JAX = true           # true: models of the JAX trainers (models/lb_coop_[single|legible]_jax[_vdn]_dqn/), results in "*_jax.csv" files (optional, default false)
 ORACLE = false        # true: oracle follower, told the leader's true target instead of inferring it (upper bound), results in "*_oracle.csv" files (optional, default false)
+FOLLOWER_MODEL = "best" # Follower models: "best", or a training seed for cross-play, e.g. "20261206" (its latest models), results in "*_F<seed>.csv" files (optional, default "best")
 
 # Environment parameters
 [ENV]

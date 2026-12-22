@@ -84,6 +84,23 @@ class SlurmTrainLauncherTests(unittest.TestCase):
 		self.assertEqual(result.returncode, 0, result.stderr)
 		self.assertEqual(result.stdout.splitlines()[-10:], [wrapper, '--env', 'lb_foraging', '--agent', 'optimal', '--algo', 'mappo', '--jax', '--toml', config])
 
+	def test_recipes_are_passed_to_the_wrapper(self):
+		wrapper = str(ROOT / 'scripts' / 'run_train_dqn_slurm_conda.sh')
+		result = self.run_launcher('artemis', '--env', 'overcooked', '--agent', 'optimal', '--jax', '--recipes', 'custom')
+		self.assertEqual(result.returncode, 0, result.stderr)
+		lines = result.stdout.splitlines()
+		self.assertIn('--job-name=train_overcooked_vdn_optimal_jax_custom-recipes', lines)
+		self.assertEqual(lines[-10:], [wrapper, '--env', 'overcooked', '--agent', 'optimal', '--algo', 'dqn', '--jax', '--recipes', 'custom'])
+		result = self.run_launcher('a01', '--env', 'overcooked', '--algo', 'mappo', '--jax', '--recipes=default')
+		self.assertEqual(result.returncode, 0, result.stderr)
+		lines = result.stdout.splitlines()
+		self.assertIn('--job-name=train_overcooked_mappo_jax', lines)
+		self.assertEqual(lines[-2:], ['--recipes', 'default'])
+		# --recipes default is dropped for the other environments, whose launchers do not take it
+		result = self.run_launcher('artemis', '--env', 'pursuit', '--agent', 'optimal', '--jax', '--recipes', 'default')
+		self.assertEqual(result.returncode, 0, result.stderr)
+		self.assertNotIn('--recipes', result.stdout)
+
 	def test_invalid_arguments_and_hosts_do_not_submit(self):
 		config = str(ROOT / 'scripts' / 'env_configs' / 'lb_mappo_jax_slurm.toml')
 		for host, args in (
@@ -98,6 +115,8 @@ class SlurmTrainLauncherTests(unittest.TestCase):
 			('artemis', ('--env', 'lb_foraging', '--agent', 'legible', '--algo', 'mappo')),
 			('artemis', ('--env', 'pursuit', '--agent', 'optimal', '--toml', config)),
 			('artemis', ('--env', 'lb_foraging', '--agent', 'legible', '--toml', 'missing.toml')),
+			('artemis', ('--env', 'overcooked', '--agent', 'optimal', '--jax', '--recipes', 'other')),
+			('artemis', ('--env', 'pursuit', '--agent', 'optimal', '--jax', '--recipes', 'custom')),
 		):
 			with self.subTest(host=host, args=args):
 				result = self.run_launcher(host, *args)
@@ -134,7 +153,12 @@ class TrainWrapperTests(unittest.TestCase):
 		result = subprocess.run(['bash', str(ROOT / 'scripts' / 'run_train_dqn_slurm_conda.sh'), *args], cwd=self.bin_dir,
 								env=env, text=True, capture_output=True)
 		lines = result.stdout.splitlines()
-		launched = lines[lines.index('--config') - 1:lines.index('--config') + 2] if '--config' in lines else None
+		# the launcher and its arguments: --config <toml> [--recipes <set>] (the wrapper prints `date` after them)
+		if '--config' not in lines:
+			return result, None
+		start = lines.index('--config') - 1
+		end = start + (5 if lines[start + 3:start + 4] == ['--recipes'] else 3)
+		launched = lines[start:end]
 		return result, launched
 
 	def test_launcher_and_default_configs(self):
@@ -163,12 +187,20 @@ class TrainWrapperTests(unittest.TestCase):
 			 'overcooked_vdn_legible_dqn_jax_local.toml'),
 			('artemis', (*lb, '--agent', 'optimal', '--toml', custom), 'run_train_lb_vdn_single_dqn.py', None),
 			('laptop', ('--toml=' + custom, *lb, '--agent', 'optimal'), 'run_train_lb_vdn_single_dqn.py', None),
+			('laptop', (*lb, '--agent', 'optimal', '--recipes', 'default'), 'run_train_lb_vdn_single_dqn.py', 'lb_vdn_single_dqn.toml'),
+			('laptop', ('--env', 'overcooked', '--agent', 'legible', '--jax', '--recipes', 'custom'), 'run_train_overcooked_legible_vdn_dqn_jax.py',
+			 'overcooked_vdn_legible_dqn_jax_local.toml'),
+			('artemis', ('--env', 'overcooked', '--algo', 'mappo', '--jax', '--recipes=default'), 'run_train_overcooked_mappo_jax.py',
+			 'overcooked_mappo_jax_slurm.toml'),
 		):
 			with self.subTest(host=host, args=args):
 				result, launched = self.run_wrapper(host, *args)
 				self.assertEqual(result.returncode, 0, result.stderr)
 				expected = str(configs / config) if config else custom
-				self.assertEqual(launched, [str(ROOT / 'scripts' / launcher), '--config', expected])
+				# the wrapper passes --recipes to the Overcooked launchers only
+				recipes = next((value for i, value in enumerate(args) if i and args[i - 1] == '--recipes'),
+				               next((a.split('=', 1)[1] for a in args if a.startswith('--recipes=')), None)) if 'overcooked' in args else None
+				self.assertEqual(launched, [str(ROOT / 'scripts' / launcher), '--config', expected] + (['--recipes', recipes] if recipes else []))
 				self.assertTrue((ROOT / 'scripts' / launcher).is_file())
 				if config:
 					self.assertTrue((configs / config).is_file())

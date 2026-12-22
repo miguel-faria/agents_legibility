@@ -211,6 +211,21 @@ class EndToEndTests(unittest.TestCase):
 		self.assertEqual(self.evaluate('--goal-access', 'none'), 1)
 		self.assertEqual(self.evaluate('--agent-view-size', '2'), 1)
 
+	def test_custom_recipes(self):
+		"""--recipes: models under <layout>_r<recipes> with the recipes in their config, evaluated with the same --recipes."""
+		recipes = ['--recipes', '0,0,1', '0,1,2', '1,1,2']
+		self.train(*recipes)
+		(run,) = [path.parent for path in (self.tmp / 'models' / 'overcooked_mappo_jax' / (LAYOUT + '_r001-012-112') / '2-agents' / '11').glob('*/mappo_leader.model')]
+		self.assertEqual(yaml.safe_load((run / 'mappo_config.yaml').read_text())['recipes'], [[0, 0, 1], [0, 1, 2], [1, 1, 2]])
+		self.assertFalse((self.tmp / 'models' / 'overcooked_mappo_jax' / LAYOUT).exists())
+		self.assertEqual(self.evaluate(*recipes), 0)
+		with open(self.tmp / 'data' / 'performances' / 'overcooked' / ('mappo_%s_r001-012-112_agents-2_L11_F11.csv' % LAYOUT)) as file:
+			rows = list(csv.DictReader(file))
+		self.assertEqual(len(rows), 3)
+		self.assertLessEqual({int(row['recipe']) for row in rows}, {0, 1, 2})
+		self.assertEqual(self.evaluate(), 1)							# no models for the default recipes
+		self.assertEqual(self.evaluate('--recipes', '0,0,1', '1,1,2', '0,1,2'), 1)	# another list (order) is another configuration
+
 	def test_invalid_settings_do_not_train(self):
 		for extra in (('--shaped-reward-steps', '0'), ('--agent-view-size', '0'), ('--minibatches', '3')):
 			with self.subTest(extra=extra):

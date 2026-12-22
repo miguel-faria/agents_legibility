@@ -3,7 +3,8 @@
 Launch the collaboration evaluation of the Pursuit or Overcooked MAPPO pairs (tests/test_{pursuit,overcooked}_mappo_collaboration.py) from a
 TOML configuration. Examples: scripts/test_configs/{pursuit,overcooked}_mappo_collaboration_default.toml. Called by
 run_test_mappo_collaboration_slurm.sh, which splits the runs into jobs with --list-jobs; LB-Foraging has its own launcher
-(run_test_lb_mappo_collaboration.py).
+(run_test_lb_mappo_collaboration.py). For Overcooked, --recipes custom evaluates the models trained with the layout's custom recipe list
+(data/configs/overcooked/custom_recipes.yaml, see overcooked_recipes.py).
 """
 import argparse
 import shlex
@@ -15,8 +16,10 @@ from pathlib import Path
 
 if __package__:
 	from .lb_dqn_config import load_config as load_toml_config
+	from .overcooked_recipes import add_recipes_option, recipes_flag, set_recipes
 else:
 	from lb_dqn_config import load_config as load_toml_config
+	from overcooked_recipes import add_recipes_option, recipes_flag, set_recipes
 
 
 TESTS_DIR = Path(__file__).resolve().parent.parent / 'tests'
@@ -55,7 +58,7 @@ def env_args(config, env):
 	if env == 'pursuit':
 		return (" --field-size %d --n-preys %d --prey-type %s --n-hunters-catch %d --steps-episode %d"
 				% (config.FIELD_LEN, config.N_PREYS, config.PREY_TYPE, config.N_CATCH, config.EPISODE_STEPS))
-	return (" --layout %s --objectives %d --steps-episode %d" % (shlex.quote(config.LAYOUT), config.OBJECTIVES, config.EPISODE_STEPS) +
+	return (" --layout %s --objectives %d --steps-episode %d" % (shlex.quote(config.LAYOUT), config.OBJECTIVES, config.EPISODE_STEPS) + recipes_flag(config, config.LAYOUT) +
 			(" --agent-view-size %d" % config.AGENT_VIEW_SIZE if config.AGENT_VIEW_SIZE > 0 else "") +
 			(" --start-cooking-interaction" if config.START_COOKING_INTERACTION else "") + (" --fixed-positions" if config.FIXED_POSITIONS else ""))
 
@@ -78,8 +81,8 @@ def jobs(config):
 def job_tag(config, env):
 	"""Name of the pair for the sbatch scripts and jobs."""
 	follower = (config.FOLLOWER_VARIANT + '-' if config.FOLLOWER_VARIANT else '') + (config.FOLLOWER_MODEL or config.LEADER_MODEL)
-	return '%s_mappo_%s%s_L%s_F%s%s' % (env, config.GOAL_ACCESS, '_legible' if config.LEGIBLE else '', config.LEADER_MODEL, follower,
-										'_sampled' if config.SAMPLE_ACTIONS else '')
+	return '%s_mappo_%s%s_L%s_F%s%s%s' % (env, config.GOAL_ACCESS, '_legible' if config.LEGIBLE else '', config.LEADER_MODEL, follower,
+										  '_sampled' if config.SAMPLE_ACTIONS else '', '_custom-recipes' if getattr(config, 'RECIPE_LISTS', None) else '')
 
 
 def main(argv=None):
@@ -92,9 +95,14 @@ def main(argv=None):
 	parser.add_argument('--models-dir', type=str, default='', help='Model directory')
 	parser.add_argument('--data-dir', type=str, default='', help='Data directory')
 	parser.add_argument('--logs-dir', type=str, default='', help='Logs directory')
+	add_recipes_option(parser)
 	args = parser.parse_args(argv)
+	if args.recipes != 'default' and args.env != 'overcooked':
+		parser.error('--recipes custom is only for --env overcooked')
 	try:
 		config = load_config(args.config, args.env)
+		if args.env == 'overcooked':
+			set_recipes(config, args.recipes, [config.LAYOUT])
 	except ValueError as exc:
 		parser.error(str(exc))
 	if args.list_jobs:

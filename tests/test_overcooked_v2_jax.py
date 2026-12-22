@@ -7,7 +7,7 @@ import numpy as np
 import jax
 import jax.numpy as jnp
 
-from dl_envs.overcooked_v2_jax import OvercookedV2Jax, Action
+from dl_envs.overcooked_v2_jax import OvercookedV2Jax, Action, check_recipes, layout_ingredients
 from jaxmarl.environments.overcooked_v2.common import Direction, DynamicObject, StaticObject
 
 LAYOUT = 'grounded_coord_simple'	# 2 agents, 3 ingredients, recipes [0, 0, 0] and [1, 1, 1], recipe indicators on both sides
@@ -236,6 +236,51 @@ class OvercookedV2JaxTest(unittest.TestCase):
 		self.assertEqual(rewards.shape, (n_steps, n_envs, 2))
 		self.assertEqual(int(dones.sum()), 2 * n_envs)		# no delivery by chance in 45 random steps, so 2 timeouts per env
 		self.assertTrue(np.all(np.asarray(timesteps) <= 20))
+
+	def test_custom_recipes(self):
+		"""Custom recipes are the goals, the recipe of the episode and the possible recipes of the wrapped OvercookedV2."""
+		recipes = [[0, 0, 1], [0, 1, 2], [1, 1, 2]]
+		env = OvercookedV2Jax(LAYOUT, recipes=recipes, shaped_reward_scale=0.0)
+		self.assertEqual(env.n_goals, 3)
+		np.testing.assert_array_equal(env.recipes, recipes)
+		self.assertEqual(env.recipes.dtype, np.int32)
+		np.testing.assert_array_equal(np.asarray(env.env.possible_recipes), recipes)
+		self.assertEqual(env.obs_shape, OvercookedV2Jax(LAYOUT).obs_shape)
+		for goal in range(env.n_goals):
+			_, state = env.reset(self.key, goal)
+			self.assertEqual(int(state.env_state.recipe), int(DynamicObject.get_recipe_encoding(jnp.asarray(recipes[goal]))))
+			_, new_state, rewards, terminated, _ = env.step(self.key, delivery_state(env, state, 1, goal), jnp.array([Action.stay, Action.interact]))
+			self.assertTrue(bool(terminated))
+			np.testing.assert_allclose(np.asarray(rewards), [20.0, 20.0])
+			self.assertEqual(int(new_state.goal), goal)
+			# another recipe's dish is a wrong delivery
+			_, _, _, terminated, _ = env.step(self.key, delivery_state(env, state, 1, (goal + 1) % 3), jnp.array([Action.stay, Action.interact]))
+			self.assertFalse(bool(terminated))
+		self.assertEqual({int(env.reset(k, -1)[1].goal) for k in jax.random.split(self.key, 48)}, {0, 1, 2})
+		# random resets only place (plated) dishes of the custom recipes; pots get random ingredients
+		random_env = OvercookedV2Jax(LAYOUT, recipes=recipes, random_reset=True)
+		codes = {int(DynamicObject.get_recipe_encoding(jnp.asarray(r))) for r in recipes}
+		ingredients_mask = ~(DynamicObject.PLATE | DynamicObject.COOKED)
+		for k in jax.random.split(self.key, 16):
+			env_state = random_env.reset(k, 0)[1].env_state
+			for obj in np.concatenate([np.asarray(env_state.agents.inventory), np.asarray(env_state.grid[:, :, 1]).flatten()]):
+				if int(obj) & DynamicObject.PLATE and int(obj) & DynamicObject.COOKED:
+					self.assertIn(int(obj) & int(ingredients_mask), codes)
+		# lists, tuples and integral floats are accepted; the default recipes are kept without the argument
+		np.testing.assert_array_equal(OvercookedV2Jax(LAYOUT, recipes=((0, 0, 1), (1, 1, 1.0))).recipes, [[0, 0, 1], [1, 1, 1]])
+		np.testing.assert_array_equal(np.asarray(OvercookedV2Jax(LAYOUT).env.possible_recipes), [[0, 0, 0], [1, 1, 1]])
+
+	def test_invalid_custom_recipes(self):
+		self.assertEqual(layout_ingredients(OvercookedV2Jax(LAYOUT).env.layout), [0, 1, 2])
+		self.assertEqual(layout_ingredients(OvercookedV2Jax('demo_cook_wide').env.layout), [0, 1, 3])		# no pile of ingredient 2
+		for recipes, message in (([], 'non-empty'), ([[0, 0]], 'non-empty'), ([[0, 0, 1, 1]], 'non-empty'), ([0, 0, 1], 'non-empty'),
+		                         ([[0, 0, 0.5]], 'integer'), ([['0', '0', '1']], 'integer'), ([[0, 0, 3]], 'no pile'), ([[0, 0, -1]], 'no pile'),
+		                         ([[0, 0, 1], [1, 0, 0]], 'different dishes')):
+			with self.subTest(recipes=recipes), self.assertRaisesRegex(ValueError, message):
+				OvercookedV2Jax(LAYOUT, recipes=recipes)
+		with self.assertRaisesRegex(ValueError, 'no pile'):
+			OvercookedV2Jax('demo_cook_wide', recipes=[[0, 1, 2]])
+		np.testing.assert_array_equal(check_recipes([[0, 1, 3]], [0, 1, 3]), [[0, 1, 3]])
 
 	def test_invalid_informed_agent(self):
 		with self.assertRaises(ValueError):

@@ -1,18 +1,21 @@
 #! /usr/bin/env python
 """
 Launch the vectorised pure-JAX Overcooked optimal DQN trainer (src/trainers/train_overcooked_single_dqn_jax.py) from a TOML configuration, once
-per layout in ENV.LAYOUTS. Each run trains one model per recipe of the layout (or only those in ENV.RECIPES), or one for all recipes with
+per layout in ENV.LAYOUTS. Each run trains one model per recipe of the layout (or only those in ENV.GOALS), or one for all recipes with
 ENV.ALL_RECIPES. Examples: scripts/env_configs/overcooked_vdn_single_dqn_jax_{local,slurm}.toml.
+--recipes custom trains with the layouts' recipe lists in data/configs/overcooked/custom_recipes.yaml instead of their own (overcooked_recipes.py).
 The run loop and command builder are those of run_train_lb_vdn_single_dqn.py.
 """
 import shlex
 
 if __package__:
 	from .lb_dqn_config import load_config as load_toml_config
-	from .run_train_lb_vdn_single_dqn import TRAINERS_DIR, trainer_command, main as launch
+	from .overcooked_recipes import main as launch, recipes_flag
+	from .run_train_lb_vdn_single_dqn import TRAINERS_DIR, trainer_command
 else:
 	from lb_dqn_config import load_config as load_toml_config
-	from run_train_lb_vdn_single_dqn import TRAINERS_DIR, trainer_command, main as launch
+	from overcooked_recipes import main as launch, recipes_flag
+	from run_train_lb_vdn_single_dqn import TRAINERS_DIR, trainer_command
 
 
 TRAINER = 'train_overcooked_single_dqn_jax.py'
@@ -31,7 +34,7 @@ CONFIG_SCHEMA = {
 	},
 	'JAX': {'N_ENVS': int, 'CHUNK_STEPS': int, 'GRAD_STEPS': int, 'EPS_STEPS': int},
 	'ENV': {
-		'LAYOUTS': list, 'ALL_RECIPES': bool, 'RECIPES': list, 'EPISODE_STEPS': int, 'AGENT_VIEW_SIZE': int, 'SHAPED_REWARD': float,
+		'LAYOUTS': list, 'ALL_RECIPES': bool, 'GOALS': list, 'EPISODE_STEPS': int, 'AGENT_VIEW_SIZE': int, 'SHAPED_REWARD': float,
 		'SHAPED_REWARD_FINAL': float, 'SHAPED_REWARD_STEPS': int, 'NEGATIVE_REWARDS': bool, 'START_COOKING_INTERACTION': bool,
 		'RANDOM_AGENT_POSITIONS': bool, 'FIXED_TEST_POSITIONS': bool,
 	},
@@ -49,10 +52,10 @@ def check_config(config):
 		raise ValueError('TRAIN.TEST_EPS must be between 0 and 1')
 	if not config.LAYOUTS or any(type(layout) is not str for layout in config.LAYOUTS):
 		raise ValueError('ENV.LAYOUTS must be a non-empty list of OvercookedV2 layout names')
-	if any(type(recipe) is not int or recipe < 0 for recipe in config.RECIPES):
-		raise ValueError('ENV.RECIPES must be a list of recipe indices (empty for every recipe)')
-	if config.ALL_RECIPES and config.RECIPES:
-		raise ValueError('ENV.RECIPES must be empty with ENV.ALL_RECIPES, which trains one model for every recipe')
+	if any(type(goal) is not int or goal < 0 for goal in config.GOALS):
+		raise ValueError('ENV.GOALS must be a list of recipe indices (empty for every recipe)')
+	if config.ALL_RECIPES and config.GOALS:
+		raise ValueError('ENV.GOALS must be empty with ENV.ALL_RECIPES, which trains one model for every recipe')
 	if config.AGENT_VIEW_SIZE < 0 or config.SHAPED_REWARD_STEPS < 0:
 		raise ValueError('ENV.AGENT_VIEW_SIZE and ENV.SHAPED_REWARD_STEPS cannot be negative')
 	if config.SHAPED_REWARD_FINAL != config.SHAPED_REWARD and config.SHAPED_REWARD_STEPS == 0:
@@ -87,7 +90,7 @@ def common_args(config, layout):
 	args += ''.join(' ' + flag for flag, used in flags if used)
 	directories = (('--models-dir', config.MODELS_DIR), ('--data-dir', config.DATA_DIR), ('--logs-dir', config.LOGS_DIR), ('--tracker-dir', config.TRACKER_DIR))
 	args += ''.join(' %s %s' % (flag, shlex.quote(directory)) for flag, directory in directories if directory)
-	return (args + (" --recipes %s" % ' '.join(str(recipe) for recipe in config.RECIPES) if config.RECIPES else "") +
+	return (args + recipes_flag(config, layout) + (" --goals %s" % ' '.join(str(goal) for goal in config.GOALS) if config.GOALS else "") +
 			(" --agent-view-size %d" % config.AGENT_VIEW_SIZE if config.AGENT_VIEW_SIZE > 0 else "") +
 			(" --restart --restart-info %s %s" % (shlex.quote(config.RESTART_DIR), shlex.quote(config.RESTART_MODEL)) if config.RESTART else "") +
 			(" --use-general-model --curriculum-path %s" % shlex.quote(config.CURRICULUM_PATH) if config.CURRICULUM_PATH else "") +

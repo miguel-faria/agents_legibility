@@ -6,13 +6,15 @@ import jax
 import logging
 import jax.numpy as jnp
 
+from functools import partial
 from pathlib import Path
 from typing import List, Tuple, Dict, Callable
 from agents.agent import Agent
 from agents.tom_agent import TomAgent
-from utilities.tests.legible_collaboration import (LEADER_ID, TOM_ID, RNG_SEED, CONF, MODEL_SUFFIX, add_agent_arguments, add_test_arguments, cnn_input_shape,
-                                                   field_size_and_sight, is_deadlock, load_architecture, log_run_summary, make_team, make_test_logger,
-                                                   resolve_dirs, run_tests, set_team_models, setup_jax, timestamp)
+from utilities.tests.legible_collaboration import (LEADER_ID, TOM_ID, RNG_SEED, CONF, MODEL_SUFFIX, BEST_MODEL, add_agent_arguments, add_test_arguments, check_follower_models,
+                                                   cnn_input_shape, field_size_and_sight, follower_suffix, is_deadlock, load_architecture, log_run_summary, make_team, make_test_logger,
+                                                   resolve_dirs, run_tests, select_model_file, set_team_models, setup_jax, team_model_dirs,
+                                                   timestamp, warn_if_best)
 from dl_envs.pursuit.pursuit_env import TargetPursuitEnv, Action, ActionDirection
 from dl_envs.pursuit.agents.random_prey import RandomPrey
 from dl_envs.pursuit.agents.greedy_prey import GreedyPrey
@@ -106,48 +108,45 @@ def find_prey_model(model_names: List[str], n_preys: int) -> str:
 	return ''
 
 
-def load_models(logger: logging.Logger, opt_models_dir: Path, leg_models_dir: Path, n_hunters: int, prey_type: str, n_preys_alive: int, num_layers: int, act_function: Callable,
-                layer_sizes: List[int], gamma: float, use_cnn: bool, use_dueling: bool, use_ddqn: bool, cnn_shape: Tuple, cnn_properties: List = None) -> Tuple[Dict, Dict]:
-	optim_models = {}
-	leg_models = {}
+def prey_model_file(models_dir: Path, n_hunters: int, prey_type: str, n_preys_alive: int, model: str) -> Path:
+	"""File of the model for a number of preys alive, from best/ or a training seed's runs."""
+	return select_model_file(models_dir / ('%d-hunters' % n_hunters) / ('%s-prey' % prey_type), model, partial(find_prey_model, n_preys=n_preys_alive))
+
+
+def load_models(logger: logging.Logger, leader_models_dir: Path, follower_models_dir: Path, n_hunters: int, prey_type: str, n_preys_alive: int, num_layers: int, act_function: Callable,
+                layer_sizes: List[int], gamma: float, use_cnn: bool, use_dueling: bool, use_ddqn: bool, cnn_shape: Tuple, cnn_properties: List = None,
+                follower_model: str = BEST_MODEL) -> Tuple[Dict, Dict]:
+	"""Models of the leader (the best one) and of the followers (the best one, or a training seed's) for the number of preys alive."""
+	def load_prey_model(models_dir: Path, model: str) -> Dict[str, DQNetwork]:
+		model_file = prey_model_file(models_dir, n_hunters, prey_type, n_preys_alive, model)
+		logger.info('Found model for %d preys alive: %s' % (n_preys_alive, model_file))
+		dqn = DQNetwork(len(Action), num_layers, act_function, layer_sizes, gamma, use_dueling, use_ddqn, use_cnn, cnn_properties)
+		dqn.load_model(model_file.name, model_file.parent, logger, cnn_shape, True)
+		if model != BEST_MODEL:
+			warn_if_best(model_file, models_dir / ('%d-hunters' % n_hunters) / ('%s-prey' % prey_type), logger)
+		return {'p%d' % n_preys_alive: dqn}
+
 	try:
-		opt_model_names = [fname.name for fname in (opt_models_dir / ('%d-hunters' % n_hunters) / ('%s-prey' % prey_type) / 'best').iterdir() if fname.is_file() and fname.suffix == '.model']
-		leg_model_names = [fname.name for fname in (leg_models_dir / ('%d-hunters' % n_hunters) / ('%s-prey' % prey_type) / 'best').iterdir() if fname.is_file() and fname.suffix == '.model']
-		# Find the optimal model name for the food location
-		logger.info('Loading optimal model')
-		model_name = find_prey_model(opt_model_names, n_preys_alive)
-		assert model_name != '', 'Optimal model for %d preys not found' % n_preys_alive
-		logger.info('Found model for %d preys alive: %s' % (n_preys_alive, model_name))
-		opt_dqn = DQNetwork(len(Action), num_layers, act_function, layer_sizes, gamma, use_dueling, use_ddqn, use_cnn, cnn_properties)
-		opt_dqn.load_model(model_name, opt_models_dir / ('%d-hunters' % n_hunters) / ('%s-prey' % prey_type)  / 'best', logger, cnn_shape, True)
-		optim_models['p%d' % n_preys_alive] = opt_dqn
-		
-		# Find the legible model name for the food location
-		logger.info('Loading legible model')
-		model_name = find_prey_model(leg_model_names, n_preys_alive)
-		assert model_name != '', 'Legible model for %d preys not found' % n_preys_alive
-		logger.info('Found model for %d preys alive: %s' % (n_preys_alive, model_name))
-		leg_dqn = DQNetwork(len(Action), num_layers, act_function, layer_sizes, gamma, use_dueling, use_ddqn, use_cnn, cnn_properties)
-		leg_dqn.load_model(model_name, leg_models_dir / ('%d-hunters' % n_hunters) / ('%s-prey' % prey_type) / 'best', logger, cnn_shape, True)
-		leg_models['p%d' % n_preys_alive] = leg_dqn
-		
-		return optim_models, leg_models
-	
-	except (AssertionError, FileNotFoundError) as e:
+		leader_models = load_prey_model(leader_models_dir, BEST_MODEL)
+		if follower_models_dir == leader_models_dir and follower_model == BEST_MODEL:
+			return leader_models, leader_models
+		return leader_models, load_prey_model(follower_models_dir, follower_model)
+
+	except FileNotFoundError as e:
 		logger.error(e)
 		return {}, {}
 
 
-def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger: logging.Logger, test_mode: int, run_n: int, hunters: List[Tuple[str, int]], preys: List[Tuple[str, int]],
+def run_test_iteration(start_leader_models: Dict, start_follower_models: Dict, logger: logging.Logger, run_n: int, hunters: List[Tuple[str, int]], preys: List[Tuple[str, int]],
 					   field_dims: Tuple[int, int], player_sight: int, prey_ids: List[str], prey_type: str, require_catch: bool, catch_reward: float, max_steps: int, rng_seed: int,
-					   use_render: bool, use_cnn: bool, opt_models_dir: Path, leg_models_dir: Path, gamma: float, num_layers: int, act_function: Callable, layer_sizes: List[int],
-                       use_dueling: bool, use_ddqn: bool, cnn_properties: List = None) -> Dict:
+					   use_render: bool, use_cnn: bool, leader_models_dir: Path, follower_models_dir: Path, gamma: float, num_layers: int, act_function: Callable, layer_sizes: List[int],
+                       use_dueling: bool, use_ddqn: bool, cnn_properties: List = None, follower_model: str = BEST_MODEL) -> Dict:
 	
 	# Initialize the agents for the interaction
 	n_hunters = len(hunters)
 	n_tom_hunters = n_hunters - 1
 	n_preys = len(preys)
-	leader_agent, tom_agents = make_team(test_mode, start_optim_models, start_leg_models, n_tom_hunters, rng_seed, PursuitTomAgent)
+	leader_agent, tom_agents = make_team(start_leader_models, start_follower_models, n_tom_hunters, rng_seed, PursuitTomAgent)
 	
 	env = TargetPursuitEnv(hunters, preys, field_dims, player_sight, prey_ids[0], require_catch, max_steps, use_layer_obs=True, agent_centered=True, catch_reward=catch_reward)
 	env.seed(rng_seed)
@@ -261,28 +260,13 @@ def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger:
 				recent_states = []
 				
 				# Update decision models
-				optim_models, leg_models = load_models(logger, opt_models_dir, leg_models_dir, n_hunters, prey_type, n_preys_alive, num_layers, act_function, layer_sizes,
-				                                       gamma, use_cnn, use_dueling, use_ddqn, cnn_shape, cnn_properties)
-				if test_mode == 0:
-					leader_agent.goal_models = optim_models
-					for idx in range(n_tom_hunters):
-						tom_agents[idx].goal_models = optim_models
-						tom_agents[idx].sample_models = optim_models
-				elif test_mode == 1:
-					leader_agent.goal_models = optim_models
-					for idx in range(n_tom_hunters):
-						tom_agents[idx].goal_models = leg_models
-						tom_agents[idx].sample_models = optim_models
-				elif test_mode == 2:
-					leader_agent.goal_models = leg_models
-					for idx in range(n_tom_hunters):
-						tom_agents[idx].goal_models = optim_models
-						tom_agents[idx].sample_models = leg_models
-				else:
-					leader_agent.goal_models = leg_models
-					for idx in range(n_tom_hunters):
-						tom_agents[idx].goal_models = leg_models
-						tom_agents[idx].sample_models = leg_models
+				leader_models, follower_models = load_models(logger, leader_models_dir, follower_models_dir, n_hunters, prey_type, n_preys_alive, num_layers, act_function, layer_sizes,
+				                                             gamma, use_cnn, use_dueling, use_ddqn, cnn_shape, cnn_properties, follower_model)
+				set_team_models(leader_agent, tom_agents, leader_models, follower_models)
+				if follower_model == BEST_MODEL:
+					# From the first capture on, the followers infer the target with the leader's models (in cross-play, always with their own)
+					for tom_agent in tom_agents:
+						tom_agent.sample_models = leader_models
 				
 				# Get next objective
 				preys_left = env.prey_alive_ids.copy()
@@ -373,10 +357,10 @@ def jax_state_str(state) -> str:
 	return ''.join([''.join(str(x) for x in pos) for pos in positions])
 
 
-def run_test_iteration_jax(start_optim_models: Dict, start_leg_models: Dict, logger: logging.Logger, test_mode: int, run_n: int, n_hunters: int, prey_ids: List[str],
+def run_test_iteration_jax(start_leader_models: Dict, start_follower_models: Dict, logger: logging.Logger, run_n: int, n_hunters: int, prey_ids: List[str],
                            prey_type: str, field_dims: Tuple[int, int], player_sight: int, require_catch: int, catch_reward: float, max_steps: int, rng_seed: int,
-                           use_cnn: bool, opt_models_dir: Path, leg_models_dir: Path, gamma: float, num_layers: int, act_function: Callable, layer_sizes: List[int],
-                           use_dueling: bool, use_ddqn: bool, cnn_properties: List = None) -> Dict:
+                           use_cnn: bool, leader_models_dir: Path, follower_models_dir: Path, gamma: float, num_layers: int, act_function: Callable, layer_sizes: List[int],
+                           use_dueling: bool, use_ddqn: bool, cnn_properties: List = None, follower_model: str = BEST_MODEL) -> Dict:
 	"""
 	run_test_iteration with the PursuitJax environment, for models trained with train_pursuit_{single,legible}_dqn_jax.py. The leader acts
 	on its observation of the true target; the ToM followers act on their observation of the prey they predict and infer the target
@@ -386,7 +370,7 @@ def run_test_iteration_jax(start_optim_models: Dict, start_leg_models: Dict, log
 	"""
 	n_tom_hunters = n_hunters - 1
 	n_preys = len(prey_ids)
-	leader_agent, tom_agents = make_team(test_mode, start_optim_models, start_leg_models, n_tom_hunters, rng_seed, PursuitTomAgent)
+	leader_agent, tom_agents = make_team(start_leader_models, start_follower_models, n_tom_hunters, rng_seed, PursuitTomAgent)
 
 	env = PursuitJax(n_hunters, [prey_type] * n_preys, field_dims, player_sight, require_catch, max_steps, catch_reward, grid_observation=use_cnn)
 	cnn_shape = env.obs_shape if use_cnn else (0,)
@@ -480,12 +464,12 @@ def run_test_iteration_jax(start_optim_models: Dict, start_leg_models: Dict, log
 				recent_states = []
 
 				# Update decision models
-				optim_models, leg_models = load_models(logger, opt_models_dir, leg_models_dir, n_hunters, prey_type, n_preys_alive, num_layers, act_function, layer_sizes,
-				                                       gamma, use_cnn, use_dueling, use_ddqn, cnn_shape, cnn_properties)
-				if not optim_models or not leg_models:
+				leader_models, follower_models = load_models(logger, leader_models_dir, follower_models_dir, n_hunters, prey_type, n_preys_alive, num_layers, act_function, layer_sizes,
+				                                             gamma, use_cnn, use_dueling, use_ddqn, cnn_shape, cnn_properties, follower_model)
+				if not leader_models or not follower_models:
 					logger.error('Could not load the models for %d preys, ending the run' % n_preys_alive)
 					break
-				set_team_models(test_mode, leader_agent, tom_agents, optim_models, leg_models)
+				set_team_models(leader_agent, tom_agents, leader_models, follower_models)
 				model_task = 'p%d' % n_preys_alive
 
 				# Get next objective when the target was caught
@@ -538,9 +522,14 @@ def run_test_iteration_jax(start_optim_models: Dict, start_leg_models: Dict, log
 def eval_legibility(n_runs: int, test_mode: int, logger: logging.Logger, opt_models_dir: Path, leg_models_dir: Path, field_dims: Tuple[int, int], hunters: List[Tuple[str, int]],
                     preys: List[Tuple[str, int]], player_sight: int, prey_ids: List[str], prey_type: str, require_catch: int, catch_reward: float, max_steps: int, gamma: float,
                     num_layers: int, act_function: Callable, layer_sizes: List[int], use_cnn: bool, use_dueling: bool, use_ddqn: bool, data_dir: Path,
-                    cnn_properties: List = None, run_paralell: bool = False, use_render: bool = False, start_run: int = 0, use_jax: bool = False):
+                    cnn_properties: List = None, run_paralell: bool = False, use_render: bool = False, start_run: int = 0, use_jax: bool = False,
+                    follower_model: str = BEST_MODEL):
 	
 	n_hunters = len(hunters)
+	leader_models_dir, follower_models_dir = team_model_dirs(test_mode, opt_models_dir, leg_models_dir)
+	if follower_model != BEST_MODEL:
+		# The models are reloaded for the preys left after each capture: a missing one would otherwise cut the runs short
+		check_follower_models({'%d preys' % n: partial(prey_model_file, follower_models_dir, n_hunters, prey_type, n, follower_model) for n in range(1, len(prey_ids) + 1)})
 	if use_jax:
 		# Grid observations are channels-last, so the observation shape is the CNN input shape; vector models infer their input size
 		jax_env = PursuitJax(n_hunters, [prey_type] * len(prey_ids), field_dims, player_sight, require_catch, max_steps, catch_reward, grid_observation=use_cnn)
@@ -551,20 +540,20 @@ def eval_legibility(n_runs: int, test_mode: int, logger: logging.Logger, opt_mod
 		cnn_shape = cnn_input_shape(env, use_cnn)
 		n_hunters, n_preys = env.n_hunters, env.n_preys
 	
-	load_kwds = dict(opt_models_dir=opt_models_dir, leg_models_dir=leg_models_dir, n_hunters=n_hunters, prey_type=prey_type, n_preys_alive=n_preys,
+	load_kwds = dict(leader_models_dir=leader_models_dir, follower_models_dir=follower_models_dir, n_hunters=n_hunters, prey_type=prey_type, n_preys_alive=n_preys,
 	                 num_layers=num_layers, layer_sizes=layer_sizes, gamma=gamma, use_cnn=use_cnn, use_dueling=use_dueling, use_ddqn=use_ddqn, cnn_shape=cnn_shape,
-	                 cnn_properties=cnn_properties)
-	optim_models, leg_models = load_models(logger, act_function=act_function, **load_kwds)
-	if not optim_models or not leg_models:
-		logger.error('Could not load the optimal and legible models, exiting')
+	                 cnn_properties=cnn_properties, follower_model=follower_model)
+	leader_models, follower_models = load_models(logger, act_function=act_function, **load_kwds)
+	if not leader_models or not follower_models:
+		logger.error('Could not load the leader and follower models, exiting')
 		return
 	
 	def run_kwds(run: int) -> Dict:
 		"""Arguments of the run function other than the models, the logger and the activation function."""
-		kwds = dict(test_mode=test_mode, run_n=run, field_dims=field_dims, player_sight=player_sight, prey_type=prey_type, require_catch=require_catch,
-		            catch_reward=catch_reward, max_steps=max_steps, rng_seed=RNG_SEED + run, use_cnn=use_cnn, opt_models_dir=opt_models_dir,
-		            leg_models_dir=leg_models_dir, gamma=gamma, num_layers=num_layers, layer_sizes=layer_sizes, use_dueling=use_dueling, use_ddqn=use_ddqn,
-		            cnn_properties=cnn_properties)
+		kwds = dict(run_n=run, field_dims=field_dims, player_sight=player_sight, prey_type=prey_type, require_catch=require_catch,
+		            catch_reward=catch_reward, max_steps=max_steps, rng_seed=RNG_SEED + run, use_cnn=use_cnn, leader_models_dir=leader_models_dir,
+		            follower_models_dir=follower_models_dir, gamma=gamma, num_layers=num_layers, layer_sizes=layer_sizes, use_dueling=use_dueling, use_ddqn=use_ddqn,
+		            cnn_properties=cnn_properties, follower_model=follower_model)
 		if use_jax:
 			kwds.update(n_hunters=n_hunters, prey_ids=prey_ids)
 		else:
@@ -573,9 +562,10 @@ def eval_legibility(n_runs: int, test_mode: int, logger: logging.Logger, opt_mod
 	
 	run_iteration = run_test_iteration_jax if use_jax else run_test_iteration
 	results_dir = data_dir / 'performances' / 'pursuit'
-	# Results of the JAX models go to their own files
-	results_name = 'test_mode-%d_field_%d-%d_hunters-%d_%s-prey%s' % (test_mode, field_dims[0], field_dims[1], n_hunters, prey_type, '_jax' if use_jax else '')
-	run_tests(load_models, run_iteration, load_kwds, run_kwds, optim_models, leg_models, start_run, n_runs, act_function, logger, results_dir, results_name,
+	# Results of the JAX models and of cross-play go to their own files
+	results_name = 'test_mode-%d_field_%d-%d_hunters-%d_%s-prey%s%s' % (test_mode, field_dims[0], field_dims[1], n_hunters, prey_type, '_jax' if use_jax else '',
+	                                                                      follower_suffix(follower_model))
+	run_tests(load_models, run_iteration, load_kwds, run_kwds, leader_models, follower_models, start_run, n_runs, act_function, logger, results_dir, results_name,
 	          RESULT_COLUMNS, run_paralell)
 
 
@@ -654,7 +644,7 @@ def main():
 	log_dir, data_dir, models_dir = resolve_dirs(args)
 	jax_suffix = '_jax' if use_jax else ''
 	log_filename = (('test_pursuit_coop_legibile%s_%dx%d-field_mode-%d_%d-hunters_%s-preys' % (jax_suffix, field_size[0], field_size[1], mode, n_hunters, prey_type)) +
-	                '_' + timestamp())
+	                follower_suffix(args.follower_model) + '_' + timestamp())
 	leg_models_dir = models_dir / ('pursuit_legible%s_dqn%s' % ('_vdn' if use_vdn else '', jax_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1]))
 	opt_models_dir = models_dir / ('pursuit_single%s_dqn%s' % ('_vdn' if use_vdn else '', jax_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1]))
 	
@@ -664,7 +654,7 @@ def main():
 	logger.info('Starting pursuit testing')
 	eval_legibility(n_runs, mode, logger, opt_models_dir, leg_models_dir, field_size, hunters, preys, sight, prey_ids, prey_type, require_catch, catch_reward,
 	                steps_episode, gamma, n_layers, relu, layer_sizes, use_cnn, use_dueling_dqn, use_ddqn, data_dir, cnn_properties, use_paralell, use_render, start_run,
-	                use_jax=use_jax)
+	                use_jax=use_jax, follower_model=args.follower_model)
 	
 	return 0
 

@@ -354,6 +354,23 @@ class WrapperTests(unittest.TestCase):
 		self.assertIn('#SBATCH --qos=cheetah', text)
 		self.assertIn('--tests 10 --start-run 0', text)
 
+	def test_dqn_cross_play(self):
+		text = DQN_TOML.read_text()
+		self.assertIn('FOLLOWER_MODEL = "best"', text)
+		self.assertNotIn('--follower-model', self.launched(self.run_wrapper('laptop', '--toml', str(DQN_TOML)))[0])
+		config = self.dir / 'cross.toml'
+		config.write_text(text.replace('FOLLOWER_MODEL = "best"', 'FOLLOWER_MODEL = "12"'), encoding='utf-8')
+		(command,) = self.launched(self.run_wrapper('laptop', '--toml', str(config)))
+		self.assertEqual(command[command.index('--follower-model') + 1], '12')
+		result = self.run_wrapper('a01', '--toml', str(config))
+		script = self.dir / 'sbatch_job_2_F12_1_0-10.sh'
+		self.assertTrue(script.is_file(), result.stderr)
+		self.assertIn('--follower-model 12', script.read_text())
+		config.write_text(text.replace('FOLLOWER_MODEL = "best"', 'FOLLOWER_MODEL = "x;y"'), encoding='utf-8')
+		result = self.run_wrapper('laptop', '--toml', str(config))
+		self.assertNotEqual(result.returncode, 0)
+		self.assertIn('FOLLOWER_MODEL must be', result.stderr)
+
 	def test_invalid_arguments(self):
 		for args in ((), (str(DQN_TOML),), ('--toml',), ('--toml', str(self.dir / 'missing.toml')), ('--mappo',), ('--toml', str(DQN_TOML), '--jax')):
 			with self.subTest(args=args):

@@ -7,6 +7,7 @@ loading, one test run, agent coordination) stay in each script and are passed in
 """
 import argparse
 import csv
+import filecmp
 import logging
 import multiprocessing as mp
 import os
@@ -29,6 +30,7 @@ CONF = 1.0
 MODEL_SUFFIX = '_single_model'
 LOG_FORMAT = '%(name)s %(asctime)s %(levelname)s:\t%(message)s'
 HOME_DIR = Path(__file__).resolve().parents[3]
+BEST_MODEL = 'best'
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -56,9 +58,20 @@ def add_test_arguments(parser: argparse.ArgumentParser) -> None:
 	parser.add_argument('--start-run', dest='start_run', type=int, default=0, help='Starting test run number')
 
 
+def follower_model_arg(value: str) -> str:
+	"""argparse type of --follower-model: best or a training seed."""
+	if value != BEST_MODEL and not (value.isascii() and value.isdigit()):
+		raise argparse.ArgumentTypeError('must be best or a training seed, got %s' % value)
+	return value
+
+
 def add_agent_arguments(parser: argparse.ArgumentParser) -> None:
 	"""Agent (DQN model) options of both evaluation scripts."""
 	parser.add_argument('--n-leg-agents', dest='n_leg_agents', type=int, default=1, help='Number of legible agents in the environment')
+	parser.add_argument('--follower-model', dest='follower_model', type=follower_model_arg, default=BEST_MODEL,
+	                    help='Models of the followers: best (default), or a training seed for cross-play: the seed\'s latest models, in '
+	                         '<seed>/<run>/ next to best/, of the follower type of --mode. The leader always uses the best models. Results '
+	                         'saved with a "_F<seed>" suffix')
 	add_model_arguments(parser)
 
 
@@ -137,32 +150,66 @@ def cnn_input_shape(env, use_cnn: bool) -> Tuple:
 # ----------------------------------------------------------------------------------------------------------------------------------
 # Team composition and interaction
 # ----------------------------------------------------------------------------------------------------------------------------------
-def team_models(test_mode: int, optim_models: Dict, leg_models: Dict) -> Tuple[Dict, Dict, Dict]:
-	"""(leader goal models, ToM goal models, ToM sample models) for a team composition mode."""
-	if test_mode == 0:
-		return optim_models, optim_models, optim_models
-	elif test_mode == 1:
-		return optim_models, leg_models, leg_models
-	elif test_mode == 2:
-		return leg_models, optim_models, optim_models
-	return leg_models, leg_models, leg_models
+def team_model_dirs(test_mode: int, opt_models_dir: Path, leg_models_dir: Path) -> Tuple[Path, Path]:
+	"""(leader, followers) model directories for a team composition mode."""
+	return opt_models_dir if test_mode in (0, 1) else leg_models_dir, opt_models_dir if test_mode in (0, 2) else leg_models_dir
 
 
-def make_team(test_mode: int, optim_models: Dict, leg_models: Dict, n_followers: int, rng_seed: int,
+def follower_suffix(follower_model: str) -> str:
+	"""Suffix of the results and log files of cross-play tests."""
+	return '' if follower_model == BEST_MODEL else '_F' + follower_model
+
+
+def select_model_file(config_dir: Path, model: str, find_name: Callable[[List[str]], str]) -> Path:
+	"""
+	Model file of a configuration, from best/ or from the runs of a training seed (<seed>/<timestamp>/). A run can hold only some of the
+	models (e.g. one run per number of preys), so a seed's file comes from its latest run that has it.
+
+	:param find_name:	picks the model among a directory's file names ('' when it is not there)
+	"""
+	if model == BEST_MODEL:
+		run_dirs = [config_dir / BEST_MODEL]
+	else:
+		run_dirs = sorted((run for run in (config_dir / model).iterdir() if run.is_dir()), reverse=True) if (config_dir / model).is_dir() else []
+	for run_dir in run_dirs:
+		name = find_name([file.name for file in run_dir.iterdir() if file.is_file() and file.suffix == '.model']) if run_dir.is_dir() else ''
+		if name != '':
+			return run_dir / name
+	raise FileNotFoundError('Model not found in %s' % (config_dir / model))
+
+
+def warn_if_best(model_file: Path, config_dir: Path, logger: logging.Logger) -> None:
+	"""Log a warning when a cross-play follower's model is the best model itself (best/ is a copy of some seed's model)."""
+	best_file = config_dir / BEST_MODEL / model_file.name
+	if best_file != model_file and best_file.is_file() and filecmp.cmp(model_file, best_file, shallow=False):
+		logger.warning('No cross-play for this model: %s is the same as the one in best/' % model_file)
+
+
+def check_follower_models(find_files: Dict[str, Callable[[], Path]]) -> None:
+	"""Exit when a follower model needed at any point of the tests is missing; find_files maps each model's description to its lookup."""
+	missing = []
+	for name, find_file in find_files.items():
+		try:
+			find_file()
+		except FileNotFoundError as e:
+			missing.append('%s: %s' % (name, e))
+	if missing:
+		raise SystemExit('Missing follower models:\n  ' + '\n  '.join(missing))
+
+
+def make_team(leader_models: Dict, follower_models: Dict, n_followers: int, rng_seed: int,
               tom_class: Type[TomAgent] = TomAgent) -> Tuple[Agent, List[TomAgent]]:
-	"""Leader and ToM followers (ids TOM_ID, TOM_ID + 1, ...) for a team composition mode."""
-	leader_models, tom_goal_models, tom_sample_models = team_models(test_mode, optim_models, leg_models)
+	"""Leader and ToM followers (ids TOM_ID, TOM_ID + 1, ...), which act and infer the goal with the same models."""
 	return (Agent(LEADER_ID, leader_models, rng_seed),
-	        [tom_class(TOM_ID + idx, tom_goal_models, tom_sample_models, rng_seed, 1) for idx in range(n_followers)])
+	        [tom_class(TOM_ID + idx, follower_models, follower_models, rng_seed, 1) for idx in range(n_followers)])
 
 
-def set_team_models(test_mode: int, leader_agent: Agent, tom_agents: List[TomAgent], optim_models: Dict, leg_models: Dict) -> None:
+def set_team_models(leader_agent: Agent, tom_agents: List[TomAgent], leader_models: Dict, follower_models: Dict) -> None:
 	"""Swap the decision models of the team (after a capture)."""
-	leader_models, tom_goal_models, tom_sample_models = team_models(test_mode, optim_models, leg_models)
 	leader_agent.goal_models = leader_models
 	for tom_agent in tom_agents:
-		tom_agent.goal_models = tom_goal_models
-		tom_agent.sample_models = tom_sample_models
+		tom_agent.goal_models = follower_models
+		tom_agent.sample_models = follower_models
 
 
 def is_deadlock(history: List, new_state: str, last_actions: Tuple) -> bool:
@@ -235,10 +282,10 @@ def parallel_test_run(load_fn: Callable, run_fn: Callable, load_kwds: Dict, run_
 	"""
 	logger = worker_logger(logger_name, log_file)
 	act_function = getattr(jax.nn, act_name)
-	optim_models, leg_models = load_fn(logger, act_function=act_function, **load_kwds)
-	if not optim_models or not leg_models:
-		raise RuntimeError('Could not load the optimal and legible models in run %d' % run_kwds['run_n'])
-	return run_fn(optim_models, leg_models, logger, act_function=act_function, **run_kwds)
+	leader_models, follower_models = load_fn(logger, act_function=act_function, **load_kwds)
+	if not leader_models or not follower_models:
+		raise RuntimeError('Could not load the leader and follower models in run %d' % run_kwds['run_n'])
+	return run_fn(leader_models, follower_models, logger, act_function=act_function, **run_kwds)
 
 
 def run_parallel(load_fn: Callable, run_fn: Callable, load_kwds: Dict, runs_kwds: Dict[int, Dict], act_function: Callable,
@@ -252,11 +299,11 @@ def run_parallel(load_fn: Callable, run_fn: Callable, load_kwds: Dict, runs_kwds
 		return {run: pool_result.get() for run, pool_result in pool_results.items()}
 
 
-def run_tests(load_fn: Callable, run_fn: Callable, load_kwds: Dict, run_kwds: Callable[[int], Dict], optim_models: Dict, leg_models: Dict,
+def run_tests(load_fn: Callable, run_fn: Callable, load_kwds: Dict, run_kwds: Callable[[int], Dict], leader_models: Dict, follower_models: Dict,
               start_run: int, n_runs: int, act_function: Callable, logger: logging.Logger, results_dir: Path, results_name: str,
               columns: Dict[str, str], parallel: bool = False) -> None:
 	"""
-	Test runs start_run .. n_runs - 1, each a call run_fn(optim_models, leg_models, logger, act_function=..., **run_kwds(run)), in
+	Test runs start_run .. n_runs - 1, each a call run_fn(leader_models, follower_models, logger, act_function=..., **run_kwds(run)), in
 	parallel workers (which load their own models with load_fn(logger, act_function=..., **load_kwds)) or one after the other. Results
 	go to results_dir/results_name.csv: a new file when the tests start from run 0, appended to the existing one otherwise.
 	"""
@@ -274,7 +321,7 @@ def run_tests(load_fn: Callable, run_fn: Callable, load_kwds: Dict, run_kwds: Ca
 
 	else:
 		for run in range(start_run, n_runs):
-			results = run_fn(optim_models, leg_models, logger, act_function=act_function, **run_kwds(run))
+			results = run_fn(leader_models, follower_models, logger, act_function=act_function, **run_kwds(run))
 
 			if run < 1:
 				write_results_file(results_dir, results_name, {run: results}, logger, columns)

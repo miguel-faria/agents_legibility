@@ -20,10 +20,11 @@ team leaves the recipe to the follower, and the reward says little.
 Tests start from random agent positions (inside their room) and directions unless --fixed-test-positions, and their returns use the final
 weight of the shaped rewards.
 
-Models: models/overcooked_mappo[_informed|_blind|_legible]_jax/<layout>[_view<k>]/<n>-agents/{<seed>/<timestamp>,best}/,
+Models: models/overcooked_mappo[_informed|_blind|_legible]_jax/<layout>[_r<recipes>][_view<k>]/<n>-agents/{<seed>/<timestamp>,best}/,
 	files mappo_{leader,follower,critic}.model (and mappo_leader_critic.model with --legible), mappo_config.yaml and mappo.checkpoint.
 Performances: data/performances/overcooked/train_performances_mappo[_informed|_blind|_legible]_jax.yaml,
-	<layout>[_view<k>] -> <n>-agents -> best test success rate.
+	<layout>[_r<recipes>][_view<k>] -> <n>-agents -> best test success rate.
+--recipes replaces the layout's recipes with a custom list (e.g. --recipes 0,0,1 0,1,1 1,1,1), stored under <layout>_r<recipes> (e.g. _r001-011-111).
 """
 
 import argparse
@@ -31,10 +32,10 @@ import argparse
 from jaxmarl.environments.overcooked_v2 import overcooked_v2_layouts
 from trainers.lb_jax_common import check_positive, configure_jax
 from trainers.mappo_jax_training import VARIANT_SUFFIX, MAPPOTask, add_mappo_args, check_mappo_args, run_training, setup_dirs, variant_name
-from trainers.overcooked_jax_common import check_cnn_fits, layout_key, make_envs, obs_storage_dtype
+from trainers.overcooked_jax_common import add_recipes_arg, check_cnn_fits, layout_key, make_envs, obs_storage_dtype
 from trainers.overcooked_jax_mappo_common import SequentialRecipesEnv
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 
 def args_parser(argv=None):
@@ -44,6 +45,7 @@ def args_parser(argv=None):
 
 	# Environment parameters
 	parser.add_argument('--layout', dest='layout', type=str, required=True, choices=sorted(overcooked_v2_layouts.keys()), help='OvercookedV2 layout')
+	add_recipes_arg(parser)
 	parser.add_argument('--steps-episode', dest='max_steps', type=int, default=400, help='Maximum number of steps an episode can take')
 	parser.add_argument('--agent-view-size', dest='agent_view_size', type=int, default=None, help='Radius of the observation window (full grid by default)')
 	parser.add_argument('--shaped-reward', dest='shaped_reward_scale', type=float, default=1.0, help='Initial weight of OvercookedV2\'s shaped rewards')
@@ -61,8 +63,8 @@ def args_parser(argv=None):
 	return parser.parse_args(argv)
 
 
-def config_path(layout: str, agent_view_size: Optional[int], n_agents: int) -> Path:
-	return Path(layout_key(layout, agent_view_size)) / ('%d-agents' % n_agents)
+def config_path(layout: str, agent_view_size: Optional[int], n_agents: int, recipes: Optional[Sequence[Sequence[int]]] = None) -> Path:
+	return Path(layout_key(layout, agent_view_size, recipes)) / ('%d-agents' % n_agents)
 
 
 def model_dir_name(variant: str) -> str:
@@ -92,12 +94,16 @@ def main(argv=None):
 	configure_jax(args.fraction, args.use_gpu)
 	dirs = setup_dirs(args)
 	_, data_dir, models_dir = dirs
-	env, test_env = make_envs(args.layout, args.max_steps, args.agent_view_size, None, 0.0, args.negative_rewards, args.start_cooking_interaction,
-	                          args.random_agent_positions, not args.fixed_test_positions)
+	try:
+		env, test_env = make_envs(args.layout, args.max_steps, args.agent_view_size, None, 0.0, args.negative_rewards, args.start_cooking_interaction,
+		                          args.random_agent_positions, not args.fixed_test_positions, recipes=args.recipes)
+	except ValueError as e:
+		print(e)
+		return
 	if env.n_agents < 2:
 		print('Layout %s has a single agent, MAPPO needs a leader and a follower' % args.layout)
 		return
-	layout_idx = layout_key(args.layout, args.agent_view_size)
+	layout_idx = layout_key(args.layout, args.agent_view_size, args.recipes)
 	task = MAPPOTask(
 			title='Overcooked', project='overcooked-mappo',
 			log_name='train_overcooked_mappo%s_jax_%s_%d-agents' % (VARIANT_SUFFIX[variant], layout_idx, env.n_agents),
@@ -105,16 +111,16 @@ def main(argv=None):
 			seq_env=SequentialRecipesEnv(env, n_objectives, args.goal_access, args.shaped_reward_scale, shaped_final, args.shaped_reward_steps, args.n_envs),
 			test_seq_env=SequentialRecipesEnv(test_env, n_objectives, args.goal_access, shaped_final),
 			n_episode_goals=env.n_goals,
-			config_dir=lambda name: models_dir / model_dir_name(name) / config_path(args.layout, args.agent_view_size, env.n_agents),
+			config_dir=lambda name: models_dir / model_dir_name(name) / config_path(args.layout, args.agent_view_size, env.n_agents, args.recipes),
 			perf_file=data_dir / 'performances' / 'overcooked' / perf_file_name(variant),
 			perf_keys=[layout_idx, '%d-agents' % env.n_agents],
 			model_config={'layout': args.layout, 'agent_view_size': args.agent_view_size, 'n_agents': env.n_agents, 'recipes': env.recipes.tolist(),
 			              'max_steps': args.max_steps, 'start_cooking_interaction': args.start_cooking_interaction, 'negative_rewards': args.negative_rewards,
 			              'random_agent_positions': args.random_agent_positions, 'shaped_reward': args.shaped_reward_scale,
 			              'shaped_reward_final': shaped_final, 'shaped_reward_steps': args.shaped_reward_steps},
-			reference_keys=('layout', 'agent_view_size', 'n_agents', 'start_cooking_interaction'),
+			reference_keys=('layout', 'recipes', 'agent_view_size', 'n_agents', 'start_cooking_interaction'),
 			obs_dtype=obs_storage_dtype(), goal_name=lambda goal: 'recipe %d' % goal, render=env.render_text,
-			tracker_config={"layout": args.layout, "agent_view_size": args.agent_view_size, "agents": env.n_agents,
+			tracker_config={"layout": args.layout, "recipes": env.recipes.tolist(), "agent_view_size": args.agent_view_size, "agents": env.n_agents,
 			                "shaped_reward": args.shaped_reward_scale, "shaped_reward_final": shaped_final, "shaped_reward_steps": args.shaped_reward_steps})
 	run_training(args, task, dirs, lambda cnn_properties: check_cnn_fits(env.obs_shape, cnn_properties))
 

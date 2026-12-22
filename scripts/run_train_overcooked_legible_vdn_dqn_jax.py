@@ -4,15 +4,18 @@ Launch the vectorised pure-JAX Overcooked legible DQN trainer (src/trainers/trai
 per layout in ENV.LAYOUTS. The best optimal models (run_train_overcooked_single_vdn_dqn_jax.py) of the same layouts, view size and architecture
 must already be in models/overcooked_single[_vdn]_dqn_jax/.../best/: those of every recipe, or the all-recipes one with ENV.ALL_RECIPES.
 Examples: scripts/env_configs/overcooked_vdn_legible_dqn_jax_{local,slurm}.toml. The schema is the optimal launcher's plus the legibility
-settings in [DQN].
+settings in [DQN]. --recipes custom trains with the custom recipe lists (data/configs/overcooked/custom_recipes.yaml), whose optimal models
+must have been trained with --recipes custom too.
 """
 if __package__:
 	from .lb_dqn_config import load_config as load_toml_config
-	from .run_train_lb_vdn_single_dqn import TRAINERS_DIR, trainer_command, main as launch
+	from .overcooked_recipes import main as launch
+	from .run_train_lb_vdn_single_dqn import TRAINERS_DIR, trainer_command
 	from .run_train_overcooked_single_vdn_dqn_jax import CHOICES, CONFIG_SCHEMA as OPTIMAL_SCHEMA, LAYOUT_LABEL, check_config, common_args, layouts
 else:
 	from lb_dqn_config import load_config as load_toml_config
-	from run_train_lb_vdn_single_dqn import TRAINERS_DIR, trainer_command, main as launch
+	from overcooked_recipes import main as launch
+	from run_train_lb_vdn_single_dqn import TRAINERS_DIR, trainer_command
 	from run_train_overcooked_single_vdn_dqn_jax import CHOICES, CONFIG_SCHEMA as OPTIMAL_SCHEMA, LAYOUT_LABEL, check_config, common_args, layouts
 
 

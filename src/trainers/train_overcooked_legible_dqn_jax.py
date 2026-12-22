@@ -2,11 +2,11 @@
 """
 Trains legible Overcooked models in JaxMARL's OvercookedV2 (through dl_envs.overcooked_v2_jax.OvercookedV2Jax): the first --n-leg-agents
 agents share the (VDN or independent) DQN being trained and are rewarded by how much their actions single out the recipe of the episode, the
-other agents follow the frozen optimal model of that recipe. Either one model per recipe (`--recipes`, default every recipe of the layout)
+other agents follow the frozen optimal model of that recipe. Either one model per recipe (`--goals`, default every recipe of the layout)
 or one for all recipes (`--all-recipes`, a uniformly random recipe at every reset).
 
 The legibility reward (--reward, --beta, --legibility-temp; see overcooked_jax_legible_common.py) compares the optimal Q-values of the action
-taken under every recipe of the layout. It needs the best optimal models (train_overcooked_single_dqn_jax.py) of the same layout, view size,
+taken under every recipe of the layout. It needs the best optimal models (train_overcooked_single_dqn_jax.py) of the same layout, recipes, view size,
 number of agents and architecture: the recipe-<i> models of every recipe, or the all-recipes one with --all-recipes; the trainer exits if
 one is missing. The frozen agents know the recipe, so every agent is informed (--informed-agents cannot leave any out), and layouts with a
 single recipe are refused, as they have no goal to communicate. In layouts where a legible agent cannot reach the ingredients
@@ -16,9 +16,10 @@ The training loop, the schedule of the shaped rewards' weight and the tests are 
 legible agents with the frozen optimal ones, and the best model is the one with the highest success rate, as in the LB-Foraging and
 Pursuit legible trainers: they do not measure the legibility of the behaviour.
 
-Models: models/overcooked_legible[_vdn]_dqn_jax/<layout>[_view<k>]/<n>-agents/{<seed>/<time>,best}/<recipe-<i>|all-recipes>_single_model.model
+Models: models/overcooked_legible[_vdn]_dqn_jax/<layout>[_r<recipes>][_view<k>]/<n>-agents/{<seed>/<time>,best}/<recipe-<i>|all-recipes>_single_model.model
 (with the checkpoints next to them). Success rates: data/performances/overcooked/train_legible_performances[_vdn]_jax.yaml
-(<layout>[_view<k>] -> <n>-agents -> <recipe-<i>|all-recipes>).
+(<layout>[_r<recipes>][_view<k>] -> <n>-agents -> <recipe-<i>|all-recipes>). --recipes replaces the layout's recipes with a custom list
+(e.g. --recipes 0,0,1 0,1,1 1,1,1; goal i is the i-th recipe), whose models and performances go under <layout>_r<recipes> (e.g. _r001-011-111).
 """
 
 import argparse
@@ -86,7 +87,8 @@ def main():
 
 	try:
 		env, test_env = make_envs(args.layout, args.max_steps, args.agent_view_size, args.informed_agents, args.shaped_reward_scale, args.negative_rewards,
-		                          args.start_cooking_interaction, args.random_agent_positions, not args.fixed_test_positions, shaped_final)
+		                          args.start_cooking_interaction, args.random_agent_positions, not args.fixed_test_positions, shaped_final,
+		                          recipes=args.recipes)
 	except ValueError as e:
 		print(e)
 		return
@@ -110,10 +112,11 @@ def main():
 		Path.mkdir(directory, parents=True, exist_ok=True)
 	tracker_dir = args.tracker_dir if args.tracker_dir != '' else log_dir
 	start_time = now.strftime("%Y%m%d-%H%M%S")
-	layout_dir = layout_key(args.layout, args.agent_view_size)
+	layout_dir = layout_key(args.layout, args.agent_view_size, args.recipes)
 	log_filename = 'train_overcooked_legible%s_dqn_jax_%s_%d-agents_%s' % ('_vdn' if use_vdn else '', layout_dir, n_agents, start_time)
-	model_root = models_root(models_dir, 'legible', use_vdn, args.layout, args.agent_view_size, n_agents)
-	optim_dir = models_root(models_dir, 'single', args.opt_vdn, args.layout, args.agent_view_size, n_agents) / 'best'
+	model_root = models_root(models_dir, 'legible', use_vdn, args.layout, args.agent_view_size, n_agents, args.recipes)
+	# the optimal models of the same recipes
+	optim_dir = models_root(models_dir, 'single', args.opt_vdn, args.layout, args.agent_view_size, n_agents, args.recipes) / 'best'
 	perf_file = performance_file(data_dir, True, use_vdn)
 
 	architecture = load_architecture(data_dir, args.architecture)

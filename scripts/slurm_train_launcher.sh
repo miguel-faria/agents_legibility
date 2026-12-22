@@ -4,7 +4,7 @@
 # the current supported host.
 #
 # Usage: bash scripts/slurm_train_launcher.sh --env {lb_foraging|pursuit|overcooked} [--agent {optimal|legible}] [--algo {dqn|mappo}]
-#                                             [--jax] [--toml <toml>]
+#                                             [--jax] [--toml <toml>] [--recipes {default|custom}]
 # The options are those of run_train_dqn_slurm_conda.sh (see there; --option=value also works): --algo defaults to dqn,
 # --agent is required with dqn and optional with mappo (default optimal). With --jax the vectorised JAX trainers are used
 # (run_train_lb_vdn_{single,legible}_dqn_jax.py, run_train_{pursuit,overcooked}_{single,legible}_vdn_dqn_jax.py, run_train_{lb,pursuit,overcooked}_mappo[_legible]_jax.py);
@@ -30,7 +30,8 @@
 
 set -euo pipefail
 
-usage="Usage: $0 --env {lb_foraging|pursuit|overcooked} [--agent {optimal|legible}] [--algo {dqn|mappo}] [--jax] [--toml <toml>]"
+usage="Usage: $0 --env {lb_foraging|pursuit|overcooked} [--agent {optimal|legible}] [--algo {dqn|mappo}] [--jax] [--toml <toml>] [--recipes {default|custom}]"
+recipes=""
 env_name=""
 agent_type=""
 algo=dqn
@@ -38,7 +39,7 @@ variant=numpy
 config=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --env|--agent|--algo|--toml)
+    --env|--agent|--algo|--toml|--recipes)
       if [ $# -lt 2 ] || [ -z "$2" ] || [ "${2#--}" != "$2" ]; then
         echo "$1 needs a value" >&2
         echo "$usage" >&2
@@ -48,7 +49,7 @@ while [ $# -gt 0 ]; do
       value="$2"
       shift 2
       ;;
-    --env=*|--agent=*|--algo=*|--toml=*)
+    --env=*|--agent=*|--algo=*|--toml=*|--recipes=*)
       option="${1%%=*}"
       value="${1#*=}"
       shift
@@ -74,6 +75,7 @@ while [ $# -gt 0 ]; do
     --agent) agent_type="$value" ;;
     --algo) algo="$value" ;;
     --toml) config="$value" ;;
+    --recipes) recipes="$value" ;;
   esac
 done
 
@@ -89,6 +91,19 @@ if [ -z "$agent_type" ]; then
   echo "The --agent option is required with --algo $algo" >&2
   echo "$usage" >&2
   exit 1
+fi
+if [ -n "$recipes" ] && [ "$recipes" != default ] && [ "$recipes" != custom ]; then
+  echo "--recipes must be default or custom (got '$recipes')" >&2
+  echo "$usage" >&2
+  exit 1
+fi
+if [ "$recipes" = custom ] && [ "$env_name" != overcooked ]; then
+  echo "--recipes custom is only for --env overcooked" >&2
+  echo "$usage" >&2
+  exit 1
+fi
+if [ "$env_name" != overcooked ]; then
+  recipes=""    # only the Overcooked launchers take --recipes
 fi
 
 # LB-Foraging, JAX Pursuit and Overcooked go through run_train_dqn_slurm_conda.sh, which is told which launcher to run; the NumPy
@@ -132,6 +147,13 @@ if [ -n "$config" ]; then
     exit 1
   fi
   wrapper_args+=(--toml "$config")
+fi
+if [ -n "$recipes" ]; then
+  # the job name tells the custom recipe runs apart
+  wrapper_args+=(--recipes "$recipes")
+  if [ "$recipes" = custom ]; then
+    job_options=("${job_options[0]}_custom-recipes")
+  fi
 fi
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"

@@ -1,6 +1,8 @@
 #! /usr/bin/env python
 """Unit tests for the JAX Overcooked DQN trainer (src/trainers/overcooked_jax_common.py, train_overcooked_single_dqn_jax.py)."""
 
+import contextlib
+import io
 import logging
 import os
 import subprocess
@@ -41,6 +43,20 @@ class TestHelpers(unittest.TestCase):
 		self.assertEqual(root, Path('models/overcooked_legible_dqn_jax/grounded_coord_simple_view2/2-agents'))
 		self.assertEqual(oc.performance_file(Path('data'), False, True), Path('data/performances/overcooked/train_performances_vdn_jax.yaml'))
 		self.assertEqual(oc.performance_file(Path('data'), True, False).name, 'train_legible_performances_jax.yaml')
+		# custom recipes: sorted ingredients of every recipe, in the order of the list
+		self.assertEqual(oc.recipes_tag(None), '')
+		self.assertEqual(oc.recipes_tag([[1, 0, 0], [0, 1, 2], [2, 1, 1]]), '_r001-012-112')
+		self.assertEqual(oc.recipes_tag([[0, 1, 12]]), '_r0.1.12')
+		self.assertEqual(oc.layout_key(LAYOUT, 2, [[0, 0, 1], [1, 1, 1]]), 'grounded_coord_simple_r001-111_view2')
+		root = oc.models_root(Path('models'), 'single', True, LAYOUT, None, 2, [[0, 0, 1], [1, 1, 1]])
+		self.assertEqual(root, Path('models/overcooked_single_vdn_dqn_jax/grounded_coord_simple_r001-111/2-agents'))
+		args = oc.argparse.ArgumentParser()
+		oc.add_recipes_arg(args)
+		self.assertEqual(args.parse_args(['--recipes', '0,0,1', '1,1,2']).recipes, [[0, 0, 1], [1, 1, 2]])
+		self.assertIsNone(args.parse_args([]).recipes)
+		for bad in ('0,0', '0,a,1', '0,-1,1'):
+			with self.subTest(bad=bad), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+				args.parse_args(['--recipes', bad])
 
 	def test_network_shapes_and_mlp_q_values(self):
 		env, _ = make_test_envs()
@@ -256,9 +272,11 @@ class TestEntryPoint(unittest.TestCase):
 			self.assertIn('Test policy: epsilon-greedy with epsilon 0.05', logs)
 			self.assertEqual(logs.count('Greedy policy: passed'), 2)		# one per recipe of the --vdn run, none in the greedy --all-recipes run
 			self.assertIn('Test policy: greedy', logs)
-			# invalid recipes and too many pooling layers are refused before training
-			result = self.run_trainer(tmp, ['--recipes', '5'])
+			# invalid goals, recipes without a pile in the layout and too many pooling layers are refused before training
+			result = self.run_trainer(tmp, ['--goals', '5'])
 			self.assertIn('do not exist', result.stdout)
+			result = self.run_trainer(tmp, ['--recipes', '0,0,5', '1,1,1'])
+			self.assertIn('no pile', result.stdout)
 			result = self.run_trainer(tmp, ['--cnn', '--architecture', 'v4'])
 			self.assertIn('too small', result.stdout)
 

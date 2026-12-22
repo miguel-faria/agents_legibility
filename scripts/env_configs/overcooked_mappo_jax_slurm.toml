@@ -54,7 +54,7 @@ ROLLOUT_STEPS = 128            # also the BPTT length of the recurrent follower
 UPDATES_PER_CHUNK = 10
 
 [ENV]
-LAYOUTS = ["grounded_coord_simple", "grounded_coord_ring"]
+LAYOUTS = ["grounded_coord_simple", "grounded_coord_ring", "fun_coordination", "demo_cook_simple"]
 EPISODE_STEPS = 400
 AGENT_VIEW_SIZE = 0            # radius of the agents' observation window, 0 for the full grid
 SHAPED_REWARD = 1.0            # weight of OvercookedV2's shaped rewards, going linearly to SHAPED_REWARD_FINAL ...

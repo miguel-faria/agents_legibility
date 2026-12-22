@@ -6,13 +6,15 @@ import yaml
 import jax
 import logging
 
+from functools import partial
 from pathlib import Path
 from typing import List, Tuple, Dict, Callable, Optional, Union
 from agents.agent import Agent
 from agents.tom_agent import TomAgent, OracleInference, OracleTomAgent
-from utilities.tests.legible_collaboration import (LEADER_ID, TOM_ID, RNG_SEED, CONF, MODEL_SUFFIX, add_agent_arguments, add_test_arguments, cnn_input_shape,
-                                                   field_size_and_sight, is_deadlock, load_architecture, log_run_summary, make_team, make_test_logger,
-                                                   resolve_dirs, run_tests, setup_jax, timestamp)
+from utilities.tests.legible_collaboration import (LEADER_ID, TOM_ID, RNG_SEED, CONF, MODEL_SUFFIX, BEST_MODEL, add_agent_arguments, add_test_arguments, check_follower_models,
+                                                   cnn_input_shape, field_size_and_sight, follower_suffix, is_deadlock, load_architecture, log_run_summary, make_team, make_test_logger,
+                                                   resolve_dirs, run_tests, select_model_file, set_team_models, setup_jax, team_model_dirs,
+                                                   timestamp, warn_if_best)
 from dl_envs.lb_foraging.lb_foraging_coop import FoodCOOPLBForaging
 from dl_envs.lb_foraging.lb_foraging import Action, Direction
 from dl_algos.dqn import DQNetwork
@@ -59,10 +61,10 @@ def follower_class(version: str, oracle: bool) -> type:
 	return OracleTomAgent if oracle else TomAgent
 
 
-def results_suffix(obs_layout: str, version: str, use_jax: bool, oracle: bool) -> str:
+def results_suffix(obs_layout: str, version: str, use_jax: bool, oracle: bool, follower_model: str = BEST_MODEL) -> str:
 	"""Suffix of the results CSV of a test, so tests with different models or followers never share a file."""
 	return (('' if obs_layout == 'legacy' else '_fixed-obs') + ('_v3' if version == 'v3' else '') + ('_jax' if use_jax else '') +
-	        ('_oracle' if oracle else ''))
+	        ('_oracle' if oracle else '') + follower_suffix(follower_model))
 
 
 def target_observations(env: FoodCOOPLBForaging, targets: List[Tuple], agent_idx: int, use_cnn: bool, cnn_shape: Tuple, at_reset: bool = False) -> Dict[str, np.ndarray]:
@@ -121,63 +123,60 @@ def coordinate_agents(env: FoodCOOPLBForaging, predict_task: str, actions: Tuple
 			return actions
 	
 
-def load_models(logger: logging.Logger, opt_models_dir: Path, leg_models_dir: Path, n_foods_spawn: int, food_locs: List[Tuple], foods_lvl: int, num_layers: int, act_function: Callable,
-                layer_sizes: List[int], gamma: float, use_cnn: bool, use_dueling: bool, use_ddqn: bool, cnn_shape: Tuple, cnn_properties: List = None,
-                version: str = 'v2') -> Tuple[Dict, Dict]:
-	"""
-	Optimal and legible goal models keyed by str(food location). v2: one model per food location; v3: the location-agnostic
-	all_foods model, shared by every location.
-	"""
-	optim_models = {}
-	leg_models = {}
-	config_dir = '%d-foods_%d-food-level' % (n_foods_spawn, foods_lvl)
-	opt_best_dir = opt_models_dir / config_dir / 'best'
-	leg_best_dir = leg_models_dir / config_dir / 'best'
-	try:
+def goal_model_file(models_dir: Path, n_foods_spawn: int, foods_lvl: int, loc: Tuple, version: str, model: str) -> Path:
+	"""File of the goal model of a food location (v3: of every location), from best/ or a training seed's runs."""
+	all_foods_name = ALL_FOODS_MODEL + MODEL_SUFFIX + '.model'
+
+	def find_name(names: List[str]) -> str:
 		if version == 'v3':
-			model_name = ALL_FOODS_MODEL + MODEL_SUFFIX + '.model'
-			for best_dir, models in ((opt_best_dir, optim_models), (leg_best_dir, leg_models)):
-				assert (best_dir / model_name).is_file(), 'Location agnostic model %s not found' % (best_dir / model_name)
-				dqn = DQNetwork(len(Action), num_layers, act_function, layer_sizes, gamma, use_dueling, use_ddqn, use_cnn, cnn_properties)
-				dqn.load_model(model_name, best_dir, logger, cnn_shape, True)
-				for loc in food_locs:
-					models[str(loc)] = dqn
-			return optim_models, leg_models
+			return all_foods_name if all_foods_name in names else ''
+		return find_model_file(names, loc)
 
-		opt_model_names = [fname.name for fname in opt_best_dir.iterdir() if fname.is_file() and fname.suffix == '.model']
-		leg_model_names = [fname.name for fname in leg_best_dir.iterdir() if fname.is_file() and fname.suffix == '.model']
+	return select_model_file(models_dir / ('%d-foods_%d-food-level' % (n_foods_spawn, foods_lvl)), model, find_name)
+
+
+def load_models(logger: logging.Logger, leader_models_dir: Path, follower_models_dir: Path, n_foods_spawn: int, food_locs: List[Tuple], foods_lvl: int, num_layers: int, act_function: Callable,
+                layer_sizes: List[int], gamma: float, use_cnn: bool, use_dueling: bool, use_ddqn: bool, cnn_shape: Tuple, cnn_properties: List = None,
+                version: str = 'v2', follower_model: str = BEST_MODEL) -> Tuple[Dict, Dict]:
+	"""
+	Goal models of the leader (the best ones) and of the follower (the best ones, or a training seed's) keyed by str(food location).
+	v2: one model per food location; v3: the location-agnostic all_foods model, shared by every location.
+	"""
+	def load_goal_models(models_dir: Path, model: str) -> Dict[str, DQNetwork]:
+		loaded = {}		# model file -> model (v3: the same file for every location)
+		goal_models = {}
 		for loc in food_locs:
-			# Find the optimal model name for the food location
-			model_name = find_model_file(opt_model_names, loc)
-			assert model_name != '', 'Optimal model for location %s not found in %s' % (str(loc), opt_best_dir)
-			opt_dqn = DQNetwork(len(Action), num_layers, act_function, layer_sizes, gamma, use_dueling, use_ddqn, use_cnn, cnn_properties)
-			opt_dqn.load_model(model_name, opt_best_dir, logger, cnn_shape, True)
-			optim_models[str(loc)] = opt_dqn
+			model_file = goal_model_file(models_dir, n_foods_spawn, foods_lvl, loc, version, model)
+			if model_file not in loaded:
+				dqn = DQNetwork(len(Action), num_layers, act_function, layer_sizes, gamma, use_dueling, use_ddqn, use_cnn, cnn_properties)
+				dqn.load_model(model_file.name, model_file.parent, logger, cnn_shape, True)
+				if model != BEST_MODEL:
+					warn_if_best(model_file, models_dir / ('%d-foods_%d-food-level' % (n_foods_spawn, foods_lvl)), logger)
+				loaded[model_file] = dqn
+			goal_models[str(loc)] = loaded[model_file]
+		return goal_models
 
-			# Find the legible model name for the food location
-			model_name = find_model_file(leg_model_names, loc)
-			assert model_name != '', 'Legible model for location %s not found in %s' % (str(loc), leg_best_dir)
-			leg_dqn = DQNetwork(len(Action), num_layers, act_function, layer_sizes, gamma, use_dueling, use_ddqn, use_cnn, cnn_properties)
-			leg_dqn.load_model(model_name, leg_best_dir, logger, cnn_shape, True)
-			leg_models[str(loc)] = leg_dqn
+	try:
+		leader_models = load_goal_models(leader_models_dir, BEST_MODEL)
+		if follower_models_dir == leader_models_dir and follower_model == BEST_MODEL:
+			return leader_models, leader_models
+		return leader_models, load_goal_models(follower_models_dir, follower_model)
 
-		return optim_models, leg_models
-
-	except (AssertionError, FileNotFoundError) as e:
+	except FileNotFoundError as e:
 		logger.error(e)
 		return {}, {}
 
 
-def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger: logging.Logger, test_mode: int, run_n: int, n_agents: int, player_level: int, field_dims: Tuple[int, int],
+def run_test_iteration(start_leader_models: Dict, start_follower_models: Dict, logger: logging.Logger, run_n: int, n_agents: int, player_level: int, field_dims: Tuple[int, int],
                        max_foods: int, player_sight: int, max_steps: int, foods_lvl: int, rng_seed: int, food_locs: List[Tuple], use_render: bool, use_cnn: bool,
-                       max_foods_spawn: int, opt_models_dir: Path, leg_models_dir: Path, gamma: float, num_layers: int, act_function: Callable, layer_sizes: List[int],
+                       max_foods_spawn: int, leader_models_dir: Path, follower_models_dir: Path, gamma: float, num_layers: int, act_function: Callable, layer_sizes: List[int],
                        use_dueling: bool, use_ddqn: bool, cnn_properties: List = None, obs_layout: str = 'legacy', version: str = 'v2',
-                       oracle: bool = False) -> Dict:
+                       oracle: bool = False, follower_model: str = BEST_MODEL) -> Dict:
 
 	# Initialize the agents for the interaction (v3: the ToM agent works on per-target observations; oracle: the follower is told
 	# the true target instead of inferring it, the upper bound of the team)
 	location_agnostic = version == 'v3'
-	leader_agent, (tom_agent, ) = make_team(test_mode, start_optim_models, start_leg_models, 1, rng_seed, follower_class(version, oracle))
+	leader_agent, (tom_agent, ) = make_team(start_leader_models, start_follower_models, 1, rng_seed, follower_class(version, oracle))
 	loc_by_task = {str(loc): loc for loc in food_locs}
 
 	env = FoodCOOPLBForaging(n_agents, player_level, field_dims, max_foods, player_sight, max_steps, True, foods_lvl, rng_seed, food_locs, use_render=use_render,
@@ -288,27 +287,12 @@ def run_test_iteration(start_optim_models: Dict, start_leg_models: Dict, logger:
 				recent_states = []
 				
 				# Update decision models
-				optim_models, leg_models = load_models(logger, opt_models_dir, leg_models_dir, n_foods_left, food_locs, foods_lvl, num_layers, act_function, layer_sizes,
-				                                       gamma, use_cnn, use_dueling, use_ddqn, cnn_shape, cnn_properties, version)
-				if not optim_models or not leg_models:
+				leader_models, follower_models = load_models(logger, leader_models_dir, follower_models_dir, n_foods_left, food_locs, foods_lvl, num_layers, act_function, layer_sizes,
+				                                             gamma, use_cnn, use_dueling, use_ddqn, cnn_shape, cnn_properties, version, follower_model)
+				if not leader_models or not follower_models:
 					logger.error('Could not load the models for %d foods, ending the run' % n_foods_left)
 					break
-				if test_mode == 0:
-					leader_agent.goal_models = optim_models
-					tom_agent.goal_models = optim_models
-					tom_agent.sample_models = optim_models
-				elif test_mode == 1:
-					leader_agent.goal_models = optim_models
-					tom_agent.goal_models = leg_models
-					tom_agent.sample_models = leg_models
-				elif test_mode == 2:
-					leader_agent.goal_models = leg_models
-					tom_agent.goal_models = optim_models
-					tom_agent.sample_models = optim_models
-				else:
-					leader_agent.goal_models = leg_models
-					tom_agent.goal_models = leg_models
-					tom_agent.sample_models = leg_models
+				set_team_models(leader_agent, [tom_agent], leader_models, follower_models)
 				
 				# Get next objective
 				next_obj = foods_left.pop(rng_gen.integers(n_foods_left))
@@ -364,33 +348,38 @@ def eval_legibility(n_runs: int, test_mode: int, logger: logging.Logger, opt_mod
                     player_level: int, player_sight: int, max_foods: int, max_foods_spawn: int, food_locs: List[Tuple], foods_lvl: int, max_steps: int, gamma: float,
                     num_layers: int, act_function: Callable, layer_sizes: List[int], use_cnn: bool, use_dueling: bool, use_ddqn: bool, data_dir: Path,
                     cnn_properties: List = None, run_paralell: bool = False, use_render: bool = False, start_run: int = 0, obs_layout: str = 'legacy',
-                    version: str = 'v2', use_jax: bool = False, oracle: bool = False):
+                    version: str = 'v2', use_jax: bool = False, oracle: bool = False, follower_model: str = BEST_MODEL):
 
-	# Results of the location-agnostic (v3) models, of the JAX-trained models and of the oracle follower go to their own files
-	layout_suffix = results_suffix(obs_layout, version, use_jax, oracle)
+	# Results of the location-agnostic (v3) models, of the JAX-trained models, of the oracle follower and of cross-play go to their own files
+	layout_suffix = results_suffix(obs_layout, version, use_jax, oracle, follower_model)
+	leader_models_dir, follower_models_dir = team_model_dirs(test_mode, opt_models_dir, leg_models_dir)
+	if follower_model != BEST_MODEL:
+		# The models are reloaded for the foods left after each pick: a missing one would otherwise cut the runs short
+		check_follower_models({'%d foods, location %s' % (n_foods, str(loc)): partial(goal_model_file, follower_models_dir, n_foods, foods_lvl, loc, version, follower_model)
+		                       for n_foods in range(1, max_foods_spawn + 1) for loc in food_locs})
 	env = FoodCOOPLBForaging(n_agents, player_level, field_dims, max_foods, player_sight, max_steps, True, foods_lvl, RNG_SEED, food_locs, use_render=use_render,
 	                         use_encoding=True, agent_center=True, grid_observation=use_cnn, obs_layout=obs_layout)
 	cnn_shape = cnn_input_shape(env, use_cnn)
 	
-	load_kwds = dict(opt_models_dir=opt_models_dir, leg_models_dir=leg_models_dir, n_foods_spawn=max_foods_spawn, food_locs=food_locs, foods_lvl=foods_lvl,
+	load_kwds = dict(leader_models_dir=leader_models_dir, follower_models_dir=follower_models_dir, n_foods_spawn=max_foods_spawn, food_locs=food_locs, foods_lvl=foods_lvl,
 	                 num_layers=num_layers, layer_sizes=layer_sizes, gamma=gamma, use_cnn=use_cnn, use_dueling=use_dueling, use_ddqn=use_ddqn, cnn_shape=cnn_shape,
-	                 cnn_properties=cnn_properties, version=version)
-	optim_models, leg_models = load_models(logger, act_function=act_function, **load_kwds)
-	if not optim_models or not leg_models:
-		logger.error('Could not load the optimal and legible models, exiting')
+	                 cnn_properties=cnn_properties, version=version, follower_model=follower_model)
+	leader_models, follower_models = load_models(logger, act_function=act_function, **load_kwds)
+	if not leader_models or not follower_models:
+		logger.error('Could not load the leader and follower models, exiting')
 		return
 	
 	def run_kwds(run: int) -> Dict:
 		"""Arguments of run_test_iteration other than the models, the logger and the activation function."""
-		return dict(test_mode=test_mode, run_n=run, n_agents=n_agents, player_level=player_level, field_dims=field_dims, max_foods=max_foods, player_sight=player_sight,
+		return dict(run_n=run, n_agents=n_agents, player_level=player_level, field_dims=field_dims, max_foods=max_foods, player_sight=player_sight,
 		            max_steps=max_steps, foods_lvl=foods_lvl, rng_seed=RNG_SEED + run, food_locs=food_locs, use_render=use_render, use_cnn=use_cnn,
-		            max_foods_spawn=max_foods_spawn, opt_models_dir=opt_models_dir, leg_models_dir=leg_models_dir, gamma=gamma, num_layers=num_layers,
+		            max_foods_spawn=max_foods_spawn, leader_models_dir=leader_models_dir, follower_models_dir=follower_models_dir, gamma=gamma, num_layers=num_layers,
 		            layer_sizes=layer_sizes, use_dueling=use_dueling, use_ddqn=use_ddqn, cnn_properties=cnn_properties, obs_layout=obs_layout, version=version,
-		            oracle=oracle)
+		            oracle=oracle, follower_model=follower_model)
 	
 	results_dir = data_dir / 'performances' / 'lb_foraging'
 	results_name = 'test_mode-%d_field_%d-%d_foods-%d_agents-%d%s' % (test_mode, field_dims[0], field_dims[1], max_foods_spawn, n_agents, layout_suffix)
-	run_tests(load_models, run_test_iteration, load_kwds, run_kwds, optim_models, leg_models, start_run, n_runs, act_function, logger, results_dir, results_name,
+	run_tests(load_models, run_test_iteration, load_kwds, run_kwds, leader_models, follower_models, start_run, n_runs, act_function, logger, results_dir, results_name,
 	          RESULT_COLUMNS, run_paralell)
 
 
@@ -455,6 +444,7 @@ def main():
 	version = args.version
 	use_jax = args.use_jax
 	oracle = args.oracle
+	follower_model = args.follower_model
 	layout_suffix = '' if obs_layout == 'legacy' else '_fixed-obs'
 	# JAX-trained models are kept in their own directories, lb_coop_{single,legible}_jax[_vdn]_dqn[_fixed-obs] (as the JAX trainers save them)
 	jax_tag = '_jax' if use_jax else ''
@@ -467,7 +457,7 @@ def main():
 	log_dir, data_dir, models_dir = resolve_dirs(args)
 	log_filename = (('test_lb_coop_legibile%s%s_%dx%d-field_mode-%d_%d-foods_%d-food-level' % ('_jax' if use_jax else '', '_oracle' if oracle else '',
 	                                                                                          field_size[0], field_size[1], mode, n_foods_spawn, food_level)) +
-	                '_' + timestamp())
+	                follower_suffix(follower_model) + '_' + timestamp())
 	leg_models_dir = models_dir / ('lb_coop_legible%s%s_dqn%s' % (jax_tag, '_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
 	opt_models_dir = models_dir / ('lb_coop_single%s%s_dqn%s' % (jax_tag, '_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
 	
@@ -482,7 +472,7 @@ def main():
 	
 	eval_legibility(n_runs, mode, logger, opt_models_dir, leg_models_dir, field_size, n_agents, player_level, sight, n_foods, n_foods_spawn, food_locs, food_level,
 	                steps_episode, gamma, n_layers, relu, layer_sizes, use_cnn, use_dueling_dqn, use_ddqn, data_dir, cnn_properties, use_paralell, use_render, start_run,
-	                obs_layout=obs_layout, version=version, use_jax=use_jax, oracle=oracle)
+	                obs_layout=obs_layout, version=version, use_jax=use_jax, oracle=oracle, follower_model=follower_model)
 	
 	return 0
 

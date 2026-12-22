@@ -11,8 +11,9 @@ the step limit. A wrong dish only costs the time it takes, so a pair that does n
 at the wrong deliveries and the number of steps too.
 
 The team options are described in src/utilities/tests/mappo_collaboration.py. Results go to data/performances/overcooked/
-mappo[_informed|_blind|_legible]_<layout>[_view<k>]_agents-<N>[_objectives-<n>][_fixed-start]_L<leader>_F[<follower variant>-]<follower>
-[_sampled].csv, one row per run: steps, success, correct and wrong deliveries, steps per delivery, and the first recipe.
+mappo[_informed|_blind|_legible]_<layout>[_r<recipes>][_view<k>]_agents-<N>[_objectives-<n>][_fixed-start]_L<leader>_F[<follower variant>-]<follower>
+[_sampled].csv, one row per run: steps, success, correct and wrong deliveries, steps per delivery, and the first recipe. --recipes plays
+with the custom recipe list the models were trained with (train_overcooked_mappo_jax.py --recipes).
 """
 
 import argparse
@@ -24,7 +25,7 @@ import jax.numpy as jnp
 from dl_envs.overcooked_v2_jax import OvercookedV2Jax
 from jaxmarl.environments.overcooked_v2.settings import DELIVERY_REWARD
 from trainers.mappo_jax_common import MAPPONetworks, SeqState
-from trainers.overcooked_jax_common import layout_key
+from trainers.overcooked_jax_common import add_recipes_arg, layout_key
 from trainers.overcooked_jax_mappo_common import SequentialRecipesEnv
 from trainers.train_overcooked_mappo_jax import config_path, model_dir_name
 from utilities.tests.legible_collaboration import RNG_SEED, resolve_dirs, setup_jax
@@ -75,15 +76,15 @@ def summarize_run(records: Dict[str, np.ndarray], idx: int, recipe: int) -> Dict
 
 def eval_mappo(runs: List[int], logger: logging.Logger, leader_dir: Path, follower_dir: Path, layout: str, agent_view_size: Optional[int],
                start_cooking_interaction: bool, n_objectives: int, max_steps: int, random_positions: bool, leader_variant: str, follower_variant: str,
-               greedy: bool = True, rng_seed: int = RNG_SEED) -> Dict[int, Dict]:
-	"""Results of the given runs, keyed by run number."""
-	env = OvercookedV2Jax(layout, max_steps=max_steps, agent_view_size=agent_view_size, shaped_reward_scale=0.0, negative_rewards=True,
+               greedy: bool = True, rng_seed: int = RNG_SEED, recipes: Optional[List[List[int]]] = None) -> Dict[int, Dict]:
+	"""Results of the given runs, keyed by run number (recipes: custom recipe list, None for the layout's)."""
+	env = OvercookedV2Jax(layout, recipes=recipes, max_steps=max_steps, agent_view_size=agent_view_size, shaped_reward_scale=0.0, negative_rewards=True,
 	                      start_cooking_interaction=start_cooking_interaction, random_agent_positions=random_positions)
 	if env.n_agents != N_AGENTS:
 		raise ValueError('The evaluation plays a leader and one follower: layout %s has %d agents' % (layout, env.n_agents))
 	seq_env = SequentialRecipesEnv(env, n_objectives, pair_goal_access(leader_variant, follower_variant), shaped_weight=0.0)
 	nets, params = load_checked_team(leader_dir, follower_dir, seq_env, leader_variant, follower_variant,
-	                                 {'layout': layout, 'agent_view_size': agent_view_size, 'n_agents': env.n_agents,
+	                                 {'layout': layout, 'recipes': env.recipes.tolist(), 'agent_view_size': agent_view_size, 'n_agents': env.n_agents,
 	                                  'start_cooking_interaction': start_cooking_interaction},
 	                                 {'n_objectives': n_objectives}, logger)
 	states, recipes, keys = build_runs(runs, env, n_objectives)
@@ -97,6 +98,7 @@ def main(argv: Optional[List[str]] = None):
 	parser = argparse.ArgumentParser(description='Collaboration evaluation of the Overcooked MAPPO pairs.')
 	add_pair_arguments(parser)
 	parser.add_argument('--layout', dest='layout', type=str, required=True, help='OvercookedV2 layout')
+	add_recipes_arg(parser)
 	parser.add_argument('--agent-view-size', dest='agent_view_size', type=int, default=None, help='Radius of the observation window of the models')
 	parser.add_argument('--start-cooking-interaction', dest='start_cooking_interaction', action='store_true', help='Pots start cooking only with an interaction')
 	parser.add_argument('--objectives', dest='n_objectives', type=int, default=1, help='Correct deliveries of a successful run')
@@ -110,16 +112,16 @@ def main(argv: Optional[List[str]] = None):
 	setup_jax(args.fraction, args.gpu)
 	log_dir, data_dir, models_dir = resolve_dirs(args)
 	greedy = not args.sample_actions
-	setting = '%s_agents-%d%s%s' % (layout_key(args.layout, args.agent_view_size), N_AGENTS, '_objectives-%d' % args.n_objectives if args.n_objectives > 1 else '',
+	setting = '%s_agents-%d%s%s' % (layout_key(args.layout, args.agent_view_size, args.recipes), N_AGENTS, '_objectives-%d' % args.n_objectives if args.n_objectives > 1 else '',
 	                                '_fixed-start' if args.fixed_positions else '')
 	name = pair_name(variant, setting, args.leader_model, follower_model, greedy, follower_variant)
-	config_dirs = tuple(models_dir / model_dir_name(role_variant) / config_path(args.layout, args.agent_view_size, N_AGENTS)
+	config_dirs = tuple(models_dir / model_dir_name(role_variant) / config_path(args.layout, args.agent_view_size, N_AGENTS, args.recipes)
 	                    for role_variant in (variant, follower_variant))
 	runs = list(range(args.start_run, args.nruns))
 
 	def evaluate(leader_dir: Path, follower_dir: Path, logger: logging.Logger) -> Dict[int, Dict]:
 		return eval_mappo(runs, logger, leader_dir, follower_dir, args.layout, args.agent_view_size, args.start_cooking_interaction, args.n_objectives,
-		                  args.max_steps, not args.fixed_positions, variant, follower_variant, greedy)
+		                  args.max_steps, not args.fixed_positions, variant, follower_variant, greedy, recipes=args.recipes)
 
 	return run_evaluation(name, 'test_overcooked', config_dirs, args.leader_model, follower_model, runs, evaluate,
 	                      data_dir / 'performances' / 'overcooked', log_dir, RESULT_COLUMNS)

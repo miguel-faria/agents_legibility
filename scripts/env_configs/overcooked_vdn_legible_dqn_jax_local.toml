@@ -64,7 +64,7 @@ EPS_STEPS = 1000000            # environment steps of the exploration horizon; t
 [ENV]
 LAYOUTS = ["grounded_coord_ring"]
 ALL_RECIPES = false            # true: one model with a random recipe at each reset, instead of one model per recipe
-RECIPES = []                   # recipes to train a model for (indices into the layout's recipes); [] for every recipe
+GOALS = []                     # recipes to train a model for (indices into the recipe list); [] for every recipe
 EPISODE_STEPS = 400
 AGENT_VIEW_SIZE = 0            # radius of the agents' observation window, 0 for the full grid
 SHAPED_REWARD = 1.0            # weight of OvercookedV2's shaped rewards, going linearly to SHAPED_REWARD_FINAL ...

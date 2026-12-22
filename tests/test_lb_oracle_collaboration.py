@@ -171,11 +171,11 @@ class OracleRunTests(unittest.TestCase):
 		self.logger.addHandler(logging.NullHandler())
 		self.logger.propagate = False
 
-	def run_oracle_iteration(self, test_mode: int, seed: int):
+	def run_oracle_iteration(self, seed: int):
 		# the models are reloaded after each capture: return the in-memory ones; the oracle must never compute goal likelihoods
 		with patch.object(lb_test, 'load_models', return_value=(self.models, self.models)), \
 				patch.object(TomAgent, 'sample_probability', side_effect=AssertionError('sample model queried')):
-			return lb_test.run_test_iteration(self.models, self.models, self.logger, test_mode, 0, 2, 1, self.FIELD, len(self.FOOD_LOCS), 8, 40, 2, seed,
+			return lb_test.run_test_iteration(self.models, self.models, self.logger, 0, 2, 1, self.FIELD, len(self.FOOD_LOCS), 8, 40, 2, seed,
 			                                  self.FOOD_LOCS, False, False, 3, None, None, 0.9, 1, relu, [16], False, False, oracle=True)
 
 	def test_deadlock_fallback_starts_at_best_action(self):
@@ -188,7 +188,7 @@ class OracleRunTests(unittest.TestCase):
 			return sub_acting(agent, obs, logger, act_try, *args, **kwargs)
 
 		with patch.object(lb_test, 'is_deadlock', return_value=True), patch.object(Agent, 'sub_acting', spy):
-			self.run_oracle_iteration(2, 11)
+			self.run_oracle_iteration(11)
 		leader_tries = [act_try for agent_id, act_try in calls if agent_id == lb_test.LEADER_ID]
 		follower_tries = [act_try for agent_id, act_try in calls if agent_id == lb_test.TOM_ID]
 		self.assertGreater(len(leader_tries), 1)
@@ -197,13 +197,12 @@ class OracleRunTests(unittest.TestCase):
 		self.assertEqual(leader_tries, list(range(1, len(leader_tries) + 1)))
 
 	def test_oracle_run_has_no_prediction_errors(self):
-		for test_mode in (0, 2):
-			for seed in (11, 12):
-				results = self.run_oracle_iteration(test_mode, seed)
-				self.assertEqual(results['n_steps'] > 0, True)
-				self.assertTrue(all(errors == 0 for errors in results['pred_errors']), results)
-				self.assertTrue(all(steps == 0 for steps in results['pred_steps']), results)
-				self.assertEqual(results['avg_pred_errors'], 0)
+		for seed in (11, 12):
+			results = self.run_oracle_iteration(seed)
+			self.assertEqual(results['n_steps'] > 0, True)
+			self.assertTrue(all(errors == 0 for errors in results['pred_errors']), results)
+			self.assertTrue(all(steps == 0 for steps in results['pred_steps']), results)
+			self.assertEqual(results['avg_pred_errors'], 0)
 
 
 if __name__ == '__main__':

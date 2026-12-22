@@ -111,7 +111,8 @@ esac
 
 # Prints the [TEST] and [ENV] values of the TOML file as shell assignments, after checking every key is present, known and valid.
 # DQN schema (default): [TEST] N_TESTS, MODE, START_RUN, TESTS_PER_JOB, optional JAX and ORACLE (booleans: JAX-trained models, see
-# run_test_lb_legible_collaboration.py --jax, and the oracle follower, see --oracle).
+# run_test_lb_legible_collaboration.py --jax, and the oracle follower, see --oracle) and FOLLOWER_MODEL ("best" or a training seed, default
+# "best": another seed gives cross-play, see --follower-model).
 # MAPPO schema (--mappo): [TEST] N_TESTS, START_RUN, TESTS_PER_JOB, optional GOAL_ACCESS ("leader", "both" or "none", default "leader"),
 # LEADER_MODEL ("best" or a training seed, default "best"), FOLLOWER_MODEL (same, default the leader's: another seed gives cross-play) and
 # SAMPLE_ACTIONS (boolean, default false: greedy actions), LEGIBLE (boolean, default false: teams with a legible leader, needs
@@ -133,7 +134,7 @@ if mappo:
 else:
 	KEYS = {'TEST': {'N_TESTS': 'max_tests', 'MODE': 'test_mode', 'START_RUN': 'start_run', 'TESTS_PER_JOB': 'tests_job'},
 	        'ENV': {'FIELD_LEN': 'field_len', 'MAX_FOODS': 'max_foods', 'SPAWN_FOODS': 'max_spawn_foods'}}
-	OPTIONAL = {'TEST': {'JAX': False, 'ORACLE': False}}
+	OPTIONAL = {'TEST': {'JAX': False, 'ORACLE': False, 'FOLLOWER_MODEL': 'best'}}
 try:
 	with open(path, 'rb') as config_file:
 		config = tomllib.load(config_file)
@@ -183,11 +184,11 @@ if mappo:
 		errors.append('FOLLOWER_VARIANT must be "", "baseline", "informed", "blind" or "legible"')
 	if options.get('FOLLOWER_VARIANT') == 'informed' and options.get('GOAL_ACCESS') == 'none':
 		errors.append('FOLLOWER_VARIANT "informed" cannot be paired with GOAL_ACCESS "none"')
-	for key in ('LEADER_MODEL', 'FOLLOWER_MODEL'):
-		if key in options and options[key] not in ('', 'best') and not re.fullmatch(r'[0-9]+', options[key]):
-			errors.append('%s must be "best" or a training seed' % key)
 	if options.get('LEADER_MODEL') == '':
 		errors.append('LEADER_MODEL must be "best" or a training seed')
+for key in ('LEADER_MODEL', 'FOLLOWER_MODEL'):
+	if key in options and options[key] not in ('', 'best') and not re.fullmatch(r'[0-9]+', options[key]):
+		errors.append('%s must be "best" or a training seed' % key)
 if errors:
 	sys.exit('Invalid configuration file %s:\n  %s' % (path, '\n  '.join(errors)))
 
@@ -205,6 +206,7 @@ if mappo:
 else:
 	print('jax_flag=%s' % ("' --jax'" if options['JAX'] else "''"))
 	print('oracle_flag=%s' % ("' --oracle'" if options['ORACLE'] else "''"))
+	print('follower_seed=%s' % (options['FOLLOWER_MODEL'] if options['FOLLOWER_MODEL'] != 'best' else ''))
 EOF
 }
 
@@ -217,9 +219,9 @@ if [ "$mappo" = 1 ]; then
   tag="mappo_${goal_access}${legible_flag:+_legible}_L${leader_model}_F${follower_variant:+${follower_variant}-}${follower_model}${sample_flag:+_sampled}"
   echo "Configuration $config: MAPPO pairs ($goal_access${legible_flag:+, legible leader}), leader $leader_model, follower ${follower_variant:+$follower_variant }$follower_model, $max_tests tests from run $start_run, $tests_job tests per job, field $field_len, $max_foods foods, $max_spawn_foods spawned${sample_flag:+, sampled actions}"
 else
-  test_cmd="python ${script_path}/run_test_lb_legible_collaboration.py --mode ${test_mode} --field-len ${field_len} --max-foods ${max_foods} --spawn-foods ${max_spawn_foods}${jax_flag}${oracle_flag}"
-  tag="${test_mode}${jax_flag:+_jax}${oracle_flag:+_oracle}"
-  echo "Configuration $config: $max_tests tests from run $start_run, mode $test_mode, $tests_job tests per job, field $field_len, $max_foods foods, $max_spawn_foods spawned${jax_flag:+, JAX-trained models}${oracle_flag:+, oracle follower}"
+  test_cmd="python ${script_path}/run_test_lb_legible_collaboration.py --mode ${test_mode} --field-len ${field_len} --max-foods ${max_foods} --spawn-foods ${max_spawn_foods}${jax_flag}${oracle_flag}${follower_seed:+ --follower-model ${follower_seed}}"
+  tag="${test_mode}${jax_flag:+_jax}${oracle_flag:+_oracle}${follower_seed:+_F${follower_seed}}"
+  echo "Configuration $config: $max_tests tests from run $start_run, mode $test_mode, $tests_job tests per job, field $field_len, $max_foods foods, $max_spawn_foods spawned${jax_flag:+, JAX-trained models}${oracle_flag:+, oracle follower}${follower_seed:+, follower of seed ${follower_seed}}"
 fi
 
 n_tests=$(( max_tests - start_run))

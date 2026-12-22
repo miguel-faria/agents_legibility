@@ -170,7 +170,7 @@ class TestEntryPoint(unittest.TestCase):
 			for path in (optimal_root / '1').glob('*/*.model'):
 				(optimal_root / 'best' / path.name).write_bytes(path.read_bytes())
 			(optimal_root / 'best' / 'recipe-1_single_model.model').unlink()
-			result = self.run_trainer(tmp, 'legible', per_recipe + legible + ['--recipes', '0'])
+			result = self.run_trainer(tmp, 'legible', per_recipe + legible + ['--goals', '0'])
 			self.assertIn('recipe-1_single_model.model not found', result.stdout)
 			self.assertFalse((tmp / 'models' / 'overcooked_legible_vdn_dqn_jax').exists())
 			path = next((optimal_root / '1').glob('*/recipe-1_single_model.model'))
@@ -190,6 +190,30 @@ class TestEntryPoint(unittest.TestCase):
 			# refused before training: a layout without goals to communicate, agents that do not see the recipe
 			self.assertIn('single recipe', self.run_trainer(tmp, 'legible', legible, layout='cramped_room').stdout)
 			self.assertIn('every agent informed', self.run_trainer(tmp, 'legible', legible + ['--informed-agents', '0']).stdout)
+
+	def test_custom_recipes(self):
+		"""--recipes: models and performances under <layout>_r<recipes>, the legible trainer uses the optimal models of the same recipes."""
+		recipes, key = ['--recipes', '0,0,1', '0,1,2', '1,1,2'], LAYOUT + '_r001-012-112'
+		with tempfile.TemporaryDirectory() as tmp:
+			tmp = Path(tmp)
+			(tmp / 'data' / 'configs').mkdir(parents=True)
+			(tmp / 'data' / 'configs' / 'q_network_architectures.yaml').write_text((REPO / 'data' / 'configs' / 'q_network_architectures.yaml').read_text())
+			self.run_trainer(tmp, 'single', ['--vdn'] + recipes)
+			optimal_root = tmp / 'models' / 'overcooked_single_vdn_dqn_jax' / key / '2-agents'
+			runs = sorted(p.name for p in (optimal_root / '1').glob('*/*_single_model.model'))
+			self.assertEqual(runs, ['recipe-%d_single_model.model' % g for g in range(3)])
+			self.assertFalse((tmp / 'models' / 'overcooked_single_vdn_dqn_jax' / LAYOUT).exists())
+			perf = yaml.safe_load((tmp / 'data' / 'performances' / 'overcooked' / 'train_performances_vdn_jax.yaml').read_text())
+			self.assertEqual(set(perf), {key})
+			self.assertIn('recipes [[0, 0, 1], [0, 1, 2], [1, 1, 2]]', ''.join(p.read_text() for p in (tmp / 'logs').glob('*_log.txt')))
+			# the legible trainer does not take the optimal models of the default recipes
+			(optimal_root / 'best').mkdir()
+			for path in (optimal_root / '1').glob('*/*.model'):
+				(optimal_root / 'best' / path.name).write_bytes(path.read_bytes())
+			self.assertIn('not found', self.run_trainer(tmp, 'legible', ['--vdn', '--use-opt-vdn', '--reward', 'info']).stdout)
+			self.run_trainer(tmp, 'legible', ['--vdn', '--use-opt-vdn', '--reward', 'info', '--goals', '2'] + recipes)
+			runs = list((tmp / 'models' / 'overcooked_legible_vdn_dqn_jax' / key / '2-agents' / '1').glob('*/*_single_model.model'))
+			self.assertEqual([p.name for p in runs], ['recipe-2_single_model.model'])
 
 
 if __name__ == '__main__':

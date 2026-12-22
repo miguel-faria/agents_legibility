@@ -1,7 +1,7 @@
 #! /usr/bin/env python
 """
 Trains optimal Overcooked models in JaxMARL's OvercookedV2 (through dl_envs.overcooked_v2_jax.OvercookedV2Jax): one (VDN or independent) DQN
-shared by all agents, either one model per recipe (`--recipes`, default every recipe of the layout; the recipe is kept at every reset) or one
+shared by all agents, either one model per recipe (`--goals`, default every recipe of the layout; the recipe is kept at every reset) or one
 model for all recipes (`--all-recipes`, a uniformly random recipe at every reset, so the agents must see the recipe). Each model is then
 tested on N_TESTS episodes and kept as the best one when it beats the recorded success rate (a correct delivery before the timeout).
 
@@ -17,9 +17,10 @@ The agents' reward is the delivery reward plus a weight times OvercookedV2's sha
 sampled. Tests start from random agent positions (unless --fixed-test-positions), follow the greedy policy or an epsilon-greedy one with
 --test-eps (whose success rate then picks the best model, the greedy one being logged too) and report returns with the final weight.
 
-Models: models/overcooked_single[_vdn]_dqn_jax/<layout>[_view<k>]/<n>-agents/{<seed>/<time>,best}/<recipe-<i>|all-recipes>_single_model.model
+Models: models/overcooked_single[_vdn]_dqn_jax/<layout>[_r<recipes>][_view<k>]/<n>-agents/{<seed>/<time>,best}/<recipe-<i>|all-recipes>_single_model.model
 (with the checkpoints next to them). Success rates: data/performances/overcooked/train_performances[_vdn]_jax.yaml
-(<layout>[_view<k>] -> <n>-agents -> <recipe-<i>|all-recipes>).
+(<layout>[_r<recipes>][_view<k>] -> <n>-agents -> <recipe-<i>|all-recipes>). --recipes replaces the layout's recipes with a custom list
+(e.g. --recipes 0,0,1 0,1,1 1,1,1; goal i is the i-th recipe), whose models and performances go under <layout>_r<recipes> (e.g. _r001-011-111).
 """
 
 import argparse
@@ -74,7 +75,8 @@ def main():
 
 	try:
 		env, test_env = make_envs(args.layout, args.max_steps, args.agent_view_size, args.informed_agents, args.shaped_reward_scale, args.negative_rewards,
-		                          args.start_cooking_interaction, args.random_agent_positions, not args.fixed_test_positions, shaped_final)
+		                          args.start_cooking_interaction, args.random_agent_positions, not args.fixed_test_positions, shaped_final,
+		                          recipes=args.recipes)
 	except ValueError as e:
 		print(e)
 		return
@@ -93,9 +95,9 @@ def main():
 		Path.mkdir(directory, parents=True, exist_ok=True)
 	tracker_dir = args.tracker_dir if args.tracker_dir != '' else log_dir
 	start_time = now.strftime("%Y%m%d-%H%M%S")
-	layout_dir = layout_key(args.layout, args.agent_view_size)
+	layout_dir = layout_key(args.layout, args.agent_view_size, args.recipes)
 	log_filename = 'train_overcooked_single%s_dqn_jax_%s_%d-agents_%s' % ('_vdn' if use_vdn else '', layout_dir, n_agents, start_time)
-	model_root = models_root(models_dir, 'single', use_vdn, args.layout, args.agent_view_size, n_agents)
+	model_root = models_root(models_dir, 'single', use_vdn, args.layout, args.agent_view_size, n_agents, args.recipes)
 	perf_file = performance_file(data_dir, False, use_vdn)
 
 	architecture = load_architecture(data_dir, args.architecture)

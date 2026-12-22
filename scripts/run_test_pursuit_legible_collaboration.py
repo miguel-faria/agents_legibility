@@ -38,6 +38,8 @@ USE_DDQN = True
 USE_VDN = True
 # Evaluate the models of the JAX trainers (models/pursuit_*_dqn_jax/) in the PursuitJax environment (needs USE_CNN)
 USE_JAX = False
+# Follower models: 'best', or a training seed for cross-play (its latest models; the leader always uses the best ones)
+FOLLOWER_MODEL = 'best'
 
 parser = argparse.ArgumentParser()
 
@@ -64,6 +66,9 @@ parser.add_argument('--render', action='store_true', help='Flag that denotes the
 parser.add_argument('--paralell', action='store_true', help='Flag that denotes the usage of a render')
 parser.add_argument('--start-run', dest='start_run', type=int, default=0, help='Starting test run number')
 parser.add_argument('--jax', dest='use_jax', action='store_true', help='Evaluate the JAX-trained models in the PursuitJax environment')
+
+parser.add_argument('--follower-model', dest='follower_model', type=str, default=FOLLOWER_MODEL,
+                    help='Follower models: best, or a training seed for cross-play, results with a "_F<seed>" suffix')
 
 input_args = parser.parse_args()
 field_len = input_args.field_len
@@ -93,7 +98,8 @@ args = (' --mode %d --runs %d --field-size %d --start-run %d'
 args += ((' --render' if render else '') + (' --paralell' if paralell else '') + (' --use_gpu' if USE_GPU else '') + (" --fraction %f" % PRECOMP_FRAC) +
          (' --cnn' if USE_CNN else '') + (' --dueling' if USE_DUELING else '') + (' --ddqn' if USE_DDQN else '') + (' --vdn' if USE_VDN else '') +
          (' --models-dir %s' % models_dir if models_dir != '' else '') + (' --data-dir %s' % data_dir if data_dir != '' else '') +
-         (' --logs-dir %s' % logs_dir if logs_dir != '' else '') + (' --jax' if input_args.use_jax or USE_JAX else ''))
+         (' --logs-dir %s' % logs_dir if logs_dir != '' else '') + (' --jax' if input_args.use_jax or USE_JAX else '') +
+         (' --follower-model %s' % input_args.follower_model if input_args.follower_model != 'best' else ''))
 
 command = shlex.quote(sys.executable) + " " + shlex.quote(str(tests_dir / 'test_pursuit_legible_collaboration.py')) + args
 if not USE_SHELL:

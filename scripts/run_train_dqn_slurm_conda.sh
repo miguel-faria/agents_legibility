@@ -12,12 +12,14 @@
 # Run one of the TOML-configured DQN (or MAPPO) training launchers (as a Slurm job or directly).
 #
 # Usage: bash scripts/run_train_dqn_slurm_conda.sh --env {lb_foraging|pursuit|overcooked} [--agent {optimal|legible}] [--algo {dqn|mappo}]
-#                                                  [--jax] [--toml <toml>]
+#                                                  [--jax] [--toml <toml>] [--recipes {default|custom}]
 #   --env    environment (required); overcooked only with --jax
 #   --agent  kind of agent: optimal (task reward) or legible (legibility reward); required with --algo dqn, optional with
 #            --algo mappo (default optimal: the end-to-end baseline; legible: team with a legible leader)
 #   --algo   training algorithm: dqn (default) or mappo
 #   --jax    use the vectorised JAX versions of the environments and trainers (required by mappo, pursuit and overcooked)
+#   --recipes  Overcooked only: default (the layouts' own recipes) or custom (data/configs/overcooked/custom_recipes.yaml),
+#            passed to the launcher's --recipes
 #   --toml   launcher configuration; without it, the default configuration of this host below is used (LB-Foraging optimal
 #            has no default on the cluster hosts: pass one of env_configs/lb_vdn_single_dqn[_jax]_slurm_s{8,10,15,20}.toml)
 # Options also take the --option=value form.
@@ -31,7 +33,8 @@
 
 date;hostname;pwd
 
-usage="Usage: $0 --env {lb_foraging|pursuit|overcooked} [--agent {optimal|legible}] [--algo {dqn|mappo}] [--jax] [--toml <toml>]"
+usage="Usage: $0 --env {lb_foraging|pursuit|overcooked} [--agent {optimal|legible}] [--algo {dqn|mappo}] [--jax] [--toml <toml>] [--recipes {default|custom}]"
+recipes=""
 env_name=""
 agent_type=""
 algo=dqn
@@ -39,7 +42,7 @@ variant=numpy
 config=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --env|--agent|--algo|--toml)
+    --env|--agent|--algo|--toml|--recipes)
       if [ $# -lt 2 ] || [ -z "$2" ] || [ "${2#--}" != "$2" ]; then
         echo "$1 needs a value" >&2
         echo "$usage" >&2
@@ -49,7 +52,7 @@ while [ $# -gt 0 ]; do
       value="$2"
       shift 2
       ;;
-    --env=*|--agent=*|--algo=*|--toml=*)
+    --env=*|--agent=*|--algo=*|--toml=*|--recipes=*)
       option="${1%%=*}"
       value="${1#*=}"
       shift
@@ -75,6 +78,7 @@ while [ $# -gt 0 ]; do
     --agent) agent_type="$value" ;;
     --algo) algo="$value" ;;
     --toml) config="$value" ;;
+    --recipes) recipes="$value" ;;
   esac
 done
 
@@ -90,6 +94,19 @@ if [ -z "$agent_type" ]; then
   echo "The --agent option is required with --algo $algo" >&2
   echo "$usage" >&2
   exit 1
+fi
+if [ -n "$recipes" ] && [ "$recipes" != default ] && [ "$recipes" != custom ]; then
+  echo "--recipes must be default or custom (got '$recipes')" >&2
+  echo "$usage" >&2
+  exit 1
+fi
+if [ "$recipes" = custom ] && [ "$env_name" != overcooked ]; then
+  echo "--recipes custom is only for --env overcooked" >&2
+  echo "$usage" >&2
+  exit 1
+fi
+if [ "$env_name" != overcooked ]; then
+  recipes=""    # only the Overcooked launchers take --recipes
 fi
 if [ -n "$config" ] && [ ! -f "$config" ]; then
   echo "Configuration file $config not found" >&2
@@ -190,7 +207,11 @@ case "$host" in
     ;;
 esac
 
-python "$script_path/$launcher" --config "$config"
+launcher_args=(--config "$config")
+if [ -n "$recipes" ]; then
+  launcher_args+=(--recipes "$recipes")
+fi
+python "$script_path/$launcher" "${launcher_args[@]}"
 
 conda deactivate
 date

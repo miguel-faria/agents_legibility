@@ -1,0 +1,37 @@
+# Custom recipe lists of the OvercookedV2 layouts, used by the Overcooked launchers with --recipes custom
+# (scripts/run_train_overcooked_{single,legible}_vdn_dqn_jax.py, run_train_overcooked_mappo[_legible]_jax.py,
+# run_test_mappo_collaboration.py --env overcooked), which pass them to the trainers as --recipes.
+#
+# <layout>: list of recipes, each the 3 ingredient indices of the dish (the order inside a recipe does not matter).
+# Goal i of the environment is the i-th recipe, so changing a list (or its order) makes a new configuration: models and performances
+# are stored under <layout>_r<recipes> (e.g. grounded_coord_ring_r001-012-112), apart from those of the layout's default recipes.
+# Every ingredient must have a pile in the layout (checked by OvercookedV2Jax); layouts with a single ingredient (cramped_room,
+# asymm_advantages, coord_ring, forced_coord, counter_circuit, long_room) can only make one dish and are left out.
+#
+# The lists below share ingredients between recipes, so that the first ingredients an agent fetches do not give the recipe away
+# (with the default [[0, 0, 0], [1, 1, 1]] the first pick does).
+
+# ingredients 0, 1, 2 (default [[0, 0, 0], [1, 1, 1]], or [[0, 1, 1], [0, 2, 2]] in more_fun_coordination)
+grounded_coord_simple: [[0, 0, 1], [0, 1, 2], [1, 1, 2]]
+grounded_coord_ring: [[0, 0, 1], [0, 1, 2], [1, 1, 2]]
+demo_cook_simple: [[0, 0, 1], [0, 1, 2], [1, 1, 2]]
+test_time_simple: [[0, 0, 1], [0, 1, 2], [1, 1, 2]]
+fun_symmetries: [[0, 0, 1], [0, 1, 2], [1, 1, 2]]
+fun_symmetries1: [[0, 0, 1], [0, 1, 2], [1, 1, 2]]
+more_fun_coordination: [[0, 1, 1], [0, 1, 2], [0, 2, 2]]
+
+# ingredients 0, 1, 3 (no pile of ingredient 2; default [[0, 0, 0], [1, 1, 1]])
+demo_cook_wide: [[0, 0, 1], [0, 1, 3], [1, 1, 3]]
+test_time_wide: [[0, 0, 1], [0, 1, 3], [1, 1, 3]]
+
+# ingredients 0, 1, 2, 3 (default [[0, 0, 2], [1, 1, 3]])
+fun_coordination: [[0, 1, 2], [0, 1, 3], [0, 2, 3], [1, 2, 3]]
+
+# ingredients 0, 1 (default [[0, 0, 0], [0, 0, 1], [1, 1, 1], [0, 1, 1]], or [[0, 0, 0], [1, 1, 1]] in fun_symmetries_plates)
+fun_symmetries_plates: [[0, 0, 1], [0, 1, 1]]
+cramped_room_v2: [[0, 0, 1], [0, 1, 1]]
+two_rooms: [[0, 0, 1], [0, 1, 1]]
+two_rooms_both: [[0, 0, 1], [0, 1, 1]]
+asymm_advantages_recipes_center: [[0, 0, 1], [0, 1, 1]]
+asymm_advantages_recipes_left: [[0, 0, 1], [0, 1, 1]]
+asymm_advantages_recipes_right: [[0, 0, 1], [0, 1, 1]]

@@ -1,0 +1,25 @@
+# Pursuit legible collaboration tests of the VDN DQN teams
+# bash scripts/run_test_pursuit_legible_collaboration_slurm.sh --toml scripts/test_configs/pursuit_legible_collaboration_default.toml
+# The model settings (VDN, CNN, architecture, gamma, ...) are constants in scripts/run_test_pursuit_legible_collaboration.py
+# Flags given to the wrapper override these values, e.g. -m 0 for the optimal team on the same tests
+
+# Test configuration parameters
+[TEST]
+N_TESTS = 250              # Total number of test runs
+MODE = 2                   # Team composition: 0 optimal leader and followers, 1 optimal leader with legible followers,
+                           # 2 legible leader with optimal followers, 3 legible leader and followers
+START_RUN = 0              # First run: 0 overwrites the results CSV, a later run appends to it
+TESTS_PER_JOB = 10         # Runs per chained Slurm job
+JAX = true                 # true: models of the JAX trainers (models/pursuit_[single|legible]_vdn_dqn_jax/) in PursuitJax, results in "*_jax.csv" files;
+                           # false: models of the NumPy trainers in the NumPy environment (optional, default false)
+FOLLOWER_MODEL = "best"    # Follower models: "best", or a training seed for cross-play, e.g. "20261210" (its latest models, needs JAX = true), results in
+                           # "*_F<seed>.csv" files (optional, default "best")
+
+# Environment parameters (models of this field, hunters and prey type, for every number of preys from 1 to N_PREYS)
+[ENV]
+FIELD_LEN = 10             # Field length (square field)
+N_HUNTERS = 2              # Hunters: one leader, the others are followers
+N_PREYS = 4                # Preys at the start of each run
+PREY_TYPE = "random"       # "idle", "greedy" or "random"
+N_CATCH = 2                # Hunters needed to catch a prey (optional, default 2)
+EPISODE_STEPS = 600        # Maximum number of steps of a run (optional, default 600)

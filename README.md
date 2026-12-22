@@ -578,11 +578,13 @@ and performances to `data/performances/pursuit/train_performances_mappo[_informe
 jaxmarl==0.2.0`, its other dependencies are already in `drl_env`) through `OvercookedV2Jax` (`src/dl_envs/overcooked_v2_jax/`),
 with the vectorised loop of the LB-Foraging JAX trainers (shared code in `src/trainers/overcooked_jax_common.py`). Its launcher,
 `scripts/run_train_overcooked_single_vdn_dqn_jax.py --config <toml>`, runs it once per layout in `LAYOUTS`
-(`scripts/env_configs/overcooked_vdn_single_dqn_jax_{local,slurm}.toml`). The goal of an episode is the recipe (an index into the layout's possible recipes); an episode
-succeeds at the first correct delivery and times out after `--steps-episode` steps.
+(`scripts/env_configs/overcooked_vdn_single_dqn_jax_{local,slurm}.toml`). The goal of an episode is the recipe (an index into the recipe list,
+by default the layout's own); an episode succeeds at the first correct delivery and times out after `--steps-episode` steps.
 
-- `--recipes I [J ...]` (default: every recipe of the layout) trains one model per recipe, `--all-recipes` one model with a
+- `--goals I [J ...]` (TOML `GOALS`; default: every recipe) trains one model per recipe, `--all-recipes` one model with a
   uniformly random recipe at each reset;
+- `--recipes R [R ...]` replaces the layout's recipes with a custom list, each recipe given as its 3 ingredient indices separated by
+  commas (e.g. `--recipes 0,0,1 0,1,2 1,1,2`; goal i is the i-th recipe). See [Custom recipes](#custom-recipes);
 - `--layout` is any OvercookedV2 layout (the grounded-coordination ones, e.g. `grounded_coord_simple`, have two recipes and
   recipe indicators); `--agent-view-size K` limits the observations to a window, `--informed-agents` zeroes the recipe layers
   of the other agents (optimal models should be trained with every agent informed, as the legibility reward shows the recipe to
@@ -614,9 +616,34 @@ PYTHONPATH=$PWD/src python src/trainers/train_overcooked_single_dqn_jax.py --lay
     --shaped-reward 1 --shaped-reward-final 0 --shaped-reward-steps 500000 --random-agent-positions --test-eps 0.05 --warmup-steps 5000 --n-envs 32 --chunk-steps 500 --eps-type linear --eps-steps 1000000 --eps-decay 0.75 --gpu
 ```
 
-Models go to `models/overcooked_single[_vdn]_dqn_jax/<layout>[_view<K>]/<N>-agents/{<seed>/<timestamp>,best}/<recipe-<i>|all-recipes>_single_model.model`
-and performances to `data/performances/overcooked/train_performances[_vdn]_jax.yaml` (`<layout>[_view<K>]` -> `<N>-agents` ->
+Models go to `models/overcooked_single[_vdn]_dqn_jax/<layout>[_r<recipes>][_view<K>]/<N>-agents/{<seed>/<timestamp>,best}/<recipe-<i>|all-recipes>_single_model.model`
+and performances to `data/performances/overcooked/train_performances[_vdn]_jax.yaml` (`<layout>[_r<recipes>][_view<K>]` -> `<N>-agents` ->
 `<recipe-<i>|all-recipes>`).
+
+### Custom recipes
+
+OvercookedV2 layouts come with a fixed recipe list (e.g. `[[0, 0, 0], [1, 1, 1]]` in the grounded-coordination layouts, whose first
+ingredient picked already gives the recipe away). Every Overcooked trainer and the MAPPO pair evaluation take `--recipes` to replace it:
+
+- `OvercookedV2Jax(layout, recipes=...)` checks the list (3 integer ingredients per recipe, each with a pile in the layout, no repeated dish;
+  e.g. `demo_cook_wide` has no ingredient 2) and also gives it to the wrapped OvercookedV2, so its random resets only place dishes of these
+  recipes;
+- the list is part of the configuration: models and performances go under `<layout>_r<recipes>`, the recipes with their ingredients sorted,
+  in the order of the list (`--recipes 0,0,1 0,1,2 1,1,2` -> `grounded_coord_ring_r001-012-112`), so they never mix with those of the default
+  recipes. The legible DQN trainer loads the optimal models of the same list, the legible MAPPO trainer a reference leader of the same list,
+  and the evaluation checks the recipes stored in `mappo_config.yaml`.
+
+The launchers take `--recipes {default,custom}` (default `default`): `custom` passes the layout's list in
+`data/configs/overcooked/custom_recipes.yaml` (layout -> list of recipes, recipes that share ingredients) and stops if a layout of the TOML has
+none. The training and Slurm wrappers pass it on (Overcooked only), and `slurm_train_launcher.sh` adds `_custom-recipes` to the job name:
+
+```bash
+python scripts/run_train_overcooked_single_vdn_dqn_jax.py --config scripts/env_configs/overcooked_vdn_single_dqn_jax_local.toml --recipes custom
+python scripts/run_train_overcooked_mappo_jax.py --config scripts/env_configs/overcooked_mappo_jax_local.toml --recipes custom
+python scripts/run_test_mappo_collaboration.py --env overcooked --config scripts/test_configs/overcooked_mappo_collaboration_default.toml --recipes custom
+bash scripts/slurm_train_launcher.sh --env overcooked --agent optimal --jax --recipes custom
+bash scripts/run_test_mappo_collaboration_slurm.sh --env overcooked --toml scripts/test_configs/overcooked_mappo_collaboration_default.toml --recipes custom
+```
 
 ### Legible models (DQN, JAX)
 
@@ -636,8 +663,8 @@ python scripts/run_train_overcooked_legible_vdn_dqn_jax.py --config scripts/env_
 | `BETA`, `TEMP` | `--beta`, `--legibility-temp` | p = softmax over the recipes of `BETA` x (Q(action) - max Q) / `TEMP`, at the true recipe |
 | `OPT_VDN` | `--use-opt-vdn` | Use the optimal models trained with VDN |
 
-- Q comes from the best optimal models of the same layout, view size and architecture, each queried with its recipe shown to every agent: the
-  `recipe-<i>` models of **every** recipe of the layout (also when `--recipes` trains only some), or the `all-recipes` one with
+- Q comes from the best optimal models of the same layout, recipes, view size and architecture, each queried with its recipe shown to every agent: the
+  `recipe-<i>` models of **every** recipe (also when `--goals` trains only some), or the `all-recipes` one with
   `--all-recipes`. The trainer exits if one is missing. It also refuses layouts with a single recipe and agents that do not see the recipe;
 - r is the delivery reward plus the weighted shaped reward, with the schedule of the optimal trainer. As in the other legible trainers, the
   legible agents' reward is divided by (1 - gamma) at the delivery. With `GAMMA = 0.99` that makes a delivery worth about 2000 in `reward` and
@@ -665,7 +692,7 @@ files. What is specific to Overcooked (`overcooked_jax_mappo_common.py`) is:
   linearly from `SHAPED_REWARD` to `SHAPED_REWARD_FINAL` over `SHAPED_REWARD_STEPS` environment steps. `TRAIN.RESTART` starts the schedule again;
 - the tests start from random agent positions, so the TOMLs train from them too (`RANDOM_AGENT_POSITIONS = true`). Trained from the layout's
   start only, an informed `grounded_coord_ring` team succeeded in every training episode but in 69 of 100 tests;
-- the legible leader's candidates are all the recipes of the layout.
+- the legible leader's candidates are all the recipes of the layout (or of the custom list, `--recipes`).
 
 ```bash
 python scripts/run_train_overcooked_mappo_jax.py --config scripts/env_configs/overcooked_mappo_jax_local.toml              # or _slurm
@@ -689,7 +716,7 @@ more of them). With one seed that team kept 100 of 100 successes in 38.7 steps, 
 
 A wrong dish only costs time (unless `NEGATIVE_REWARDS = true`), so a team can also succeed by trying the recipes in turn: compare the
 success rate and the episode length with those of the `none` variant. Models go to
-`models/overcooked_mappo[_informed|_blind|_legible]_jax/<layout>[_view<K>]/<N>-agents/{<seed>/<timestamp>,best}/` and performances to
+`models/overcooked_mappo[_informed|_blind|_legible]_jax/<layout>[_r<recipes>][_view<K>]/<N>-agents/{<seed>/<timestamp>,best}/` and performances to
 `data/performances/overcooked/train_performances_mappo[_informed|_blind|_legible]_jax.yaml`.
 
 ## Running on a Slurm cluster
@@ -698,7 +725,7 @@ The TOML-configured DQN and MAPPO launchers share one Slurm wrapper, `scripts/ru
 all named options (also accepted as `--option=value`):
 
 ```bash
-bash scripts/run_train_dqn_slurm_conda.sh --env {lb_foraging|pursuit|overcooked} [--agent {optimal|legible}] [--algo {dqn|mappo}] [--jax] [--toml <toml>]
+bash scripts/run_train_dqn_slurm_conda.sh --env {lb_foraging|pursuit|overcooked} [--agent {optimal|legible}] [--algo {dqn|mappo}] [--jax] [--toml <toml>] [--recipes {default|custom}]
 ```
 
 | Option | Meaning |
@@ -708,6 +735,7 @@ bash scripts/run_train_dqn_slurm_conda.sh --env {lb_foraging|pursuit|overcooked}
 | `--algo` | Training algorithm: `dqn` (default) or `mappo` (with `--jax` only) |
 | `--jax` | Use the vectorised JAX environments and trainers |
 | `--toml` | Launcher configuration; without it, the host's default below |
+| `--recipes` | Overcooked only: `default` (the layouts' recipes) or `custom` (`data/configs/overcooked/custom_recipes.yaml`, see [Custom recipes](#custom-recipes)); ignored for the other environments |
 
 | Options | Launcher | Default TOML on cluster hosts | Default TOML elsewhere |
 |-----------|----------|-------------------------------|------------------------|
@@ -764,11 +792,13 @@ whose shared code is in `src/utilities/tests/legible_collaboration.py`). Their w
 `scripts/run_test_{lb,pursuit}_legible_collaboration_slurm.sh` split the runs into chained Slurm jobs on the
 cluster hosts and run them all locally elsewhere. The LB one requires `--toml <file>`, a TOML file
 (e.g. `scripts/test_configs/lb_legible_collaboration_default.toml`) with a `[TEST]` table (`N_TESTS`, `MODE`, `START_RUN`,
-`TESTS_PER_JOB`, and the optional `JAX = true|false` for the JAX-trained models and `ORACLE = true|false` for the oracle follower) and an `[ENV]` table (`FIELD_LEN`, `MAX_FOODS`, `SPAWN_FOODS`); copy it per team mode or field, e.g.
+`TESTS_PER_JOB`, and the optional `JAX = true|false` for the JAX-trained models and `ORACLE = true|false` for the oracle follower, `FOLLOWER_MODEL = "best"|"<seed>"` for cross-play) and an `[ENV]` table (`FIELD_LEN`, `MAX_FOODS`, `SPAWN_FOODS`); copy it per team mode or field, e.g.
 `bash scripts/run_test_lb_legible_collaboration_slurm.sh --toml scripts/test_configs/my_mode0.toml`. With `--mappo` it evaluates
 the MAPPO pairs instead (see below), with a TOML of the MAPPO schema (`scripts/test_configs/lb_mappo_collaboration_default.toml`).
 The Pursuit one takes
-`-j` tests per job and other getopt flags. `scripts/run_test_lb_single_dqn.py --test-mode {full|single_food}`
+`-j` tests per job and other getopt flags, and/or `--toml <file>` (e.g. `scripts/test_configs/pursuit_legible_collaboration_default.toml`:
+`[TEST]` as above without `ORACLE`, `[ENV]` with `FIELD_LEN`, `N_HUNTERS`, `N_PREYS`, `PREY_TYPE` and the optional `N_CATCH` and
+`EPISODE_STEPS`); flags override the TOML's values, e.g. `--toml <file> -m 0`. `scripts/run_test_lb_single_dqn.py --test-mode {full|single_food}`
 (Slurm wrapper `scripts/run_test_lb_single_dqn_slurm.sh`) evaluates the optimal LB-Foraging models, or the legible ones with
 `--legible` (results named `test_lb_foraging_legible_*`). Use `--help` for the
 available test modes and options.
@@ -828,6 +858,14 @@ spawned processes, on CPU, each loading its own models and appending to the same
   of the optimal team's gap a legible leader closes, and `--mode 2 --oracle` shows the cost of the legible leader's detours when
   no inference is needed. `pred_steps` and `pred_errors` are always 0. It combines with `--jax`, `--version v3` and
   `--obs-layout`; results and logs get an `_oracle` suffix (after the others, e.g. `_jax_oracle`).
+- Cross-play (LB-Foraging and Pursuit): `--follower-model <seed>` (`FOLLOWER_MODEL` in the launchers and in the TOMLs, `--follower-model`
+  in the Pursuit Slurm wrapper) makes the followers act and infer the goal with the models of a training seed, while the leader keeps
+  the `best/` ones. By default both use `best/`, so in modes 0 and 3 the follower is a copy of the leader; with the same follower seed
+  in modes 0 and 2, only the leader differs between the two. The models are read from `<seed>/<run>/` (next to `best/`), each from the
+  seed's latest run that has it; the test exits if any number of foods or preys has none. `best/` is itself a copy of some seed's
+  models (LB: possibly a different seed per location): the log has a "No cross-play" warning for each follower model equal to the
+  best one, so choose a seed without them. Results and logs get a `_F<seed>` suffix. The NumPy Pursuit trainers have no `<seed>/`
+  directories, so for Pursuit it needs `--jax` models.
 - Pursuit: `--jax` (`USE_JAX` in the launcher) evaluates the models in `models/pursuit_{single,legible}[_vdn]_dqn_jax/` in
   the `PursuitJax` environment, with the ToM samples taken from `goal_obs`. Results get a `_jax` suffix. It needs CNN
   models (`--cnn`), since vector observations change size with the number of preys, and has no renderer (the env state

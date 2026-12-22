@@ -8,7 +8,7 @@ They use the training loop of the LB-Foraging JAX trainers (trainers.lb_jax_comm
 a replay buffer held in JAX arrays and `--chunk-steps` vectorised steps (acting, storing, gradient and target updates) per jitted
 `jax.lax.scan` call. Training stops after exactly `--iterations` episodes.
 
-The goal of an episode is the recipe (index into the layout's possible_recipes). An optimal model is trained either for one recipe
+The goal of an episode is the recipe (index into the layout's possible_recipes, or into the custom list given with --recipes). An optimal model is trained either for one recipe
 (every reset keeps it, model `recipe-<i>`, as LB v2's one model per food) or for all of them (a uniformly random recipe at each reset,
 model `all-recipes`, as LB v3's location-agnostic model, which needs agents that see the recipe). An episode succeeds when a correct dish
 is delivered.
@@ -18,9 +18,9 @@ to `--shaped-reward-final` over `--shaped-reward-steps` environment steps, and t
 buffer keeps the team and shaped rewards apart and the current weight is applied to every sampled transition, so old transitions are
 not trained with the weight they were collected with.
 
-Models are stored in models/overcooked_single[_vdn]_dqn_jax/<layout>[_view<k>]/<n>-agents/{<seed>/<time>,best}/<goal>_single_model.model
+Models are stored in models/overcooked_single[_vdn]_dqn_jax/<layout>[_r<recipes>][_view<k>]/<n>-agents/{<seed>/<time>,best}/<goal>_single_model.model
 (with the checkpoints next to them) and the success rates in data/performances/overcooked/train_performances[_vdn]_jax.yaml (keys
-<layout>[_view<k>] -> <n>-agents -> <goal>).
+<layout>[_r<recipes>][_view<k>] -> <n>-agents -> <goal>). _r<recipes> names a custom recipe list (layout_key), e.g. _r001-011-111.
 """
 
 import argparse
@@ -52,15 +52,16 @@ ALL_RECIPES = -1
 ###################
 def make_envs(layout: str, max_steps: int, agent_view_size: Optional[int], informed_agents: Optional[Sequence[int]], shaped_reward_scale: float,
               negative_rewards: bool, start_cooking_interaction: bool, random_agent_positions: bool,
-              test_random_positions: bool = True, test_shaped_reward_scale: Optional[float] = None) -> Tuple[OvercookedV2Jax, OvercookedV2Jax]:
+              test_random_positions: bool = True, test_shaped_reward_scale: Optional[float] = None,
+              recipes: Optional[Sequence[Sequence[int]]] = None) -> Tuple[OvercookedV2Jax, OvercookedV2Jax]:
 	"""
 	Train and test environments (episodes terminate at the first correct delivery). The test returns weigh the shaped rewards with
 	test_shaped_reward_scale (default shaped_reward_scale; the trainer uses the final weight of the schedule). The test environment has random agent positions (inside
 	their room) and directions when random_agent_positions or test_random_positions is set: OvercookedV2 and a greedy policy are deterministic, so
-	from the layout's fixed start every test would be the same episode.
+	from the layout's fixed start every test would be the same episode. recipes replaces the layout's possible recipes (None keeps them).
 	"""
 	def make(random_positions: bool, scale: float) -> OvercookedV2Jax:
-		return OvercookedV2Jax(layout, max_steps=max_steps, agent_view_size=agent_view_size, informed_agents=informed_agents, terminate_on_delivery=True,
+		return OvercookedV2Jax(layout, recipes=recipes, max_steps=max_steps, agent_view_size=agent_view_size, informed_agents=informed_agents, terminate_on_delivery=True,
 		                       shaped_reward_scale=scale, negative_rewards=negative_rewards,
 		                       start_cooking_interaction=start_cooking_interaction, random_agent_positions=random_positions)
 
@@ -374,14 +375,34 @@ def goal_name(goal: int) -> str:
 	return 'all-recipes' if goal == ALL_RECIPES else 'recipe-%d' % goal
 
 
-def layout_key(layout: str, agent_view_size: Optional[int]) -> str:
-	"""Layout name, with _view<k> when the agents only see a window (the observation shape, and so the model, depends on it)."""
-	return layout if agent_view_size is None else '%s_view%d' % (layout, agent_view_size)
+def recipes_tag(recipes: Optional[Sequence[Sequence[int]]]) -> str:
+	"""
+	'' for the layout's recipes, otherwise _r<recipe>-<recipe>-... with each recipe's ingredient indices in increasing order (e.g. _r001-011-111):
+	the goals, and so the models, depend on the recipe list and its order.
+	"""
+	if recipes is None:
+		return ''
+	sorted_recipes = [sorted(int(i) for i in recipe) for recipe in recipes]
+	sep = '' if all(i < 10 for recipe in sorted_recipes for i in recipe) else '.'
+	return '_r' + '-'.join(sep.join(str(i) for i in recipe) for recipe in sorted_recipes)
 
 
-def models_root(models_dir: Path, agent_type: str, use_vdn: bool, layout: str, agent_view_size: Optional[int], n_agents: int) -> Path:
-	"""models/overcooked_<single|legible>[_vdn]_dqn_jax/<layout>[_view<k>]/<n>-agents (runs in <seed>/<time>/, best models in best/)."""
-	return models_dir / ('overcooked_%s%s_dqn_jax' % (agent_type, '_vdn' if use_vdn else '')) / layout_key(layout, agent_view_size) / ('%d-agents' % n_agents)
+def layout_key(layout: str, agent_view_size: Optional[int], recipes: Optional[Sequence[Sequence[int]]] = None) -> str:
+	"""
+	Layout name, with _r<recipes> for a custom recipe list (recipes_tag) and _view<k> when the agents only see a window (the observation
+	shape, and so the model, depends on it).
+	"""
+	key = layout + recipes_tag(recipes)
+	return key if agent_view_size is None else '%s_view%d' % (key, agent_view_size)
+
+
+def models_root(models_dir: Path, agent_type: str, use_vdn: bool, layout: str, agent_view_size: Optional[int], n_agents: int,
+                recipes: Optional[Sequence[Sequence[int]]] = None) -> Path:
+	"""
+	models/overcooked_<single|legible>[_vdn]_dqn_jax/<layout>[_r<recipes>][_view<k>]/<n>-agents (runs in <seed>/<time>/, best models in best/).
+	"""
+	return (models_dir / ('overcooked_%s%s_dqn_jax' % (agent_type, '_vdn' if use_vdn else '')) / layout_key(layout, agent_view_size, recipes) /
+	        ('%d-agents' % n_agents))
 
 
 def performance_file(data_dir: Path, legible: bool, use_vdn: bool) -> Path:
@@ -432,6 +453,7 @@ def run_config(args: argparse.Namespace, env: OvercookedV2Jax, test_env: Overcoo
 	"""wandb configuration of a run, shared by the optimal and legible trainers."""
 	return {
 			"layout": args.layout,
+			"recipes": env.recipes.tolist(),
 			"agent_view_size": args.agent_view_size,
 			"agents": env.n_agents,
 			"goal": name,
@@ -466,8 +488,8 @@ def run_config(args: argparse.Namespace, env: OvercookedV2Jax, test_env: Overcoo
 ###########
 def add_goal_args(parser: argparse.ArgumentParser) -> None:
 	goals = parser.add_mutually_exclusive_group()
-	goals.add_argument('--recipes', dest='recipes', type=int, nargs='+', default=None,
-	                   help='Recipes (indices into the layout\'s possible recipes) to train one model for, every recipe by default')
+	goals.add_argument('--goals', dest='goals', type=int, nargs='+', default=None,
+	                   help='Recipes (indices into the environment\'s recipes) to train one model for, every recipe by default')
 	goals.add_argument('--all-recipes', dest='all_recipes', action='store_true', help='Train one model with a uniformly random recipe at each reset')
 
 
@@ -475,11 +497,28 @@ def training_goals(args: argparse.Namespace, env: OvercookedV2Jax) -> Tuple[List
 	"""(goals to train a model for, error message or None) from the arguments of add_goal_args."""
 	if args.all_recipes:
 		return [ALL_RECIPES], None
-	goals = list(range(env.n_goals)) if args.recipes is None else args.recipes
+	goals = list(range(env.n_goals)) if args.goals is None else args.goals
 	bad = [g for g in goals if not 0 <= g < env.n_goals]
 	if bad:
-		return [], 'Recipes %s do not exist, layout %s has %d recipes' % (bad, args.layout, env.n_goals)
+		return [], 'Goals %s do not exist, layout %s has %d recipes %s' % (bad, args.layout, env.n_goals, env.recipes.tolist())
 	return goals, None
+
+
+def parse_recipe(value: str) -> List[int]:
+	"""One recipe of --recipes: its 3 ingredient indices separated by commas (e.g. 0,0,1)."""
+	try:
+		recipe = [int(i) for i in value.split(',')]
+	except ValueError:
+		raise argparse.ArgumentTypeError('a recipe is 3 ingredient indices separated by commas (e.g. 0,0,1), got %r' % value)
+	if len(recipe) != 3 or min(recipe) < 0:
+		raise argparse.ArgumentTypeError('a recipe is 3 non-negative ingredient indices separated by commas (e.g. 0,0,1), got %r' % value)
+	return recipe
+
+
+def add_recipes_arg(parser: argparse.ArgumentParser) -> None:
+	parser.add_argument('--recipes', dest='recipes', type=parse_recipe, nargs='+', required=False, default=None,
+	                    help='Custom recipes replacing the layout\'s, each as 3 ingredient indices separated by commas (e.g. --recipes 0,0,1 0,1,1 1,1,1); '
+	                         'goal i is the i-th recipe. Models and performances are stored under <layout>_r<recipes>. Default: the layout\'s recipes')
 
 
 def add_common_args(parser: argparse.ArgumentParser) -> None:
@@ -543,6 +582,7 @@ def add_common_args(parser: argparse.ArgumentParser) -> None:
 
 	# Environment parameters
 	parser.add_argument('--layout', dest='layout', type=str, required=True, choices=sorted(overcooked_v2_layouts.keys()), help='OvercookedV2 layout')
+	add_recipes_arg(parser)
 	parser.add_argument('--steps-episode', dest='max_steps', type=int, required=False, default=400, help='Maximum number of steps of an episode')
 	parser.add_argument('--agent-view-size', dest='agent_view_size', type=int, required=False, default=None,
 	                    help='Radius of the agents\' observation window (full grid by default)')

@@ -42,6 +42,8 @@ VERSION = 'v2'
 USE_JAX = False
 # Oracle follower (upper bound): the follower is told the leader's true target instead of inferring it
 ORACLE = False
+# Follower models: 'best', or a training seed for cross-play (its latest models; the leader always uses the best ones)
+FOLLOWER_MODEL = 'best'
 
 parser = argparse.ArgumentParser()
 
@@ -71,6 +73,9 @@ parser.add_argument('--jax', dest='use_jax', action='store_true', help='Evaluate
 parser.add_argument('--oracle', dest='oracle', action='store_true',
                     help='Oracle follower (upper bound): told the leader\'s true target instead of inferring it, results with an "_oracle" suffix')
 
+parser.add_argument('--follower-model', dest='follower_model', type=str, default=FOLLOWER_MODEL,
+                    help='Follower models: best, or a training seed for cross-play, results with a "_F<seed>" suffix')
+
 input_args = parser.parse_args()
 field_len = input_args.field_len
 n_tests = input_args.tests
@@ -95,7 +100,8 @@ args += ((' --render' if render else '') + (' --paralell' if paralell else '') +
          (' --logs-dir %s' % logs_dir if logs_dir != '' else '') +
          (' --obs-layout %s' % input_args.obs_layout if input_args.obs_layout != 'legacy' else '') +
          (' --version %s' % input_args.version if input_args.version != 'v2' else '') + (' --jax' if input_args.use_jax or USE_JAX else '') +
-         (' --oracle' if input_args.oracle or ORACLE else ''))
+         (' --oracle' if input_args.oracle or ORACLE else '') +
+         (' --follower-model %s' % input_args.follower_model if input_args.follower_model != 'best' else ''))
 
 command = shlex.quote(sys.executable) + " " + shlex.quote(str(tests_dir / 'test_lb_legible_collaboration.py')) + args
 if not USE_SHELL:

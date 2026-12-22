@@ -4,8 +4,10 @@ Wrapper of JaxMARL's OvercookedV2 (jaxmarl.environments.overcooked_v2) with the 
 (`dl_envs.pursuit_jax.PursuitJax`, `dl_envs.lb_foraging_jax.LBForagingJax`), so it can be used by the vectorised DQN trainers and the
 legibility reward.
 
-The goal of an episode is the recipe, given as an index into the layout's `possible_recipes` (e.g. [[0, 0, 0], [1, 1, 1]] in the
-grounded-coordination layouts). `reset(key, goal)` fixes it (-1 draws a uniformly random one) and it does not change during the episode.
+The goal of an episode is the recipe, given as an index into the environment's recipes: the layout's `possible_recipes` (e.g.
+[[0, 0, 0], [1, 1, 1]] in the grounded-coordination layouts) or the custom list given as `recipes`, which replaces them in the wrapped
+OvercookedV2 too (its random resets then only place dishes of those recipes). `reset(key, goal)` fixes it (-1 draws a uniformly random
+one) and it does not change during the episode.
 
 The environment is a stateless object holding only static configuration. The dynamic data lives in an `OvercookedV2JaxState` pytree,
 and `reset` / `step` / `step_autoreset` are pure functions, so they can be wrapped in `jax.jit`, batched with `jax.vmap` and iterated
@@ -29,6 +31,7 @@ Observations (channels-last grids, OvercookedV2's default observation, (H, W, 25
 	  queries frozen per-recipe optimal models, which must see the recipe they are conditioned on (`masked=True` masks it).
 """
 
+import dataclasses
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -37,16 +40,44 @@ from flax import struct
 from jaxmarl.environments.overcooked_v2 import OvercookedV2, overcooked_v2_layouts, Layout
 from jaxmarl.environments.overcooked_v2.common import DynamicObject, OvercookedActionsEnum, StaticObject
 from jaxmarl.environments.overcooked_v2.overcooked import State as OvercookedV2State
-from typing import Optional, Sequence, Tuple, Union
+from typing import Optional, Sequence, Tuple, Union, List
 
 
 Action = OvercookedActionsEnum		# right, down, left, up, stay, interact
 
 
+def layout_ingredients(layout: Layout) -> List[int]:
+	"""Ingredients with a pile in the layout (some layouts skip indices, e.g. demo_cook_wide has no ingredient 2)."""
+	static = np.asarray(layout.static_objects)
+	return sorted(set((static[static >= StaticObject.INGREDIENT_PILE_BASE] - StaticObject.INGREDIENT_PILE_BASE).tolist()))
+
+
+def check_recipes(recipes: Sequence[Sequence[int]], ingredients: Sequence[int]) -> np.ndarray:
+	"""
+	Custom recipes as an (n_recipes, 3) int32 array. Raises ValueError if the list is empty, a recipe does not have 3 ingredients, an
+	ingredient is not an integer in `ingredients` (those with a pile in the layout, layout_ingredients) or a recipe is repeated (the same
+	ingredients in any order are the same dish).
+	"""
+	values = np.asarray(recipes)
+	if values.ndim != 2 or values.shape[0] < 1 or values.shape[1] != 3:
+		raise ValueError('Recipes must be a non-empty list of 3 ingredient indices each, got %s' % str(np.asarray(recipes).tolist()))
+	if not np.issubdtype(values.dtype, np.integer) and not (np.issubdtype(values.dtype, np.floating) and np.all(values == np.round(values))):
+		raise ValueError('Recipe ingredients must be integer indices, got %s' % str(values.tolist()))
+	values = values.astype(np.int32)
+	missing = sorted(set(values.flatten().tolist()) - set(int(i) for i in ingredients))
+	if missing:
+		raise ValueError('Recipes %s use ingredients %s, which have no pile in the layout (ingredients %s)'
+		                 % (str(values.tolist()), missing, [int(i) for i in ingredients]))
+	dishes = [tuple(sorted(recipe)) for recipe in values.tolist()]
+	if len(set(dishes)) != len(dishes):
+		raise ValueError('Recipes must be different dishes (the order of the ingredients does not matter), got %s' % str(values.tolist()))
+	return values
+
+
 @struct.dataclass
 class OvercookedV2JaxState:
-	env_state: OvercookedV2State	# OvercookedV2 state (its `recipe` is the encoding of possible_recipes[goal], `step` the timestep)
-	goal: jax.Array					# () int32, index of the recipe in possible_recipes
+	env_state: OvercookedV2State	# OvercookedV2 state (its `recipe` is the encoding of recipes[goal], `step` the timestep)
+	goal: jax.Array					# () int32, index of the recipe in the environment's recipes
 	reset_goal: jax.Array			# () int32, goal used by auto-reset (-1 draws a random one at each reset)
 
 	@property
@@ -68,14 +99,21 @@ class OvercookedV2Jax(object):
 	:param start_cooking_interaction:	pots start cooking only when an agent interacts with them (otherwise once full)
 	:param random_agent_positions:		random agent positions (inside their room) and directions at reset
 	:param random_reset:				random agent positions, inventories, pots and counters at reset
+	:param recipes:						custom recipes replacing the layout's possible_recipes, a sequence of 3 ingredient indices each (each
+										index below the layout's number of ingredients); None keeps the layout's
 	"""
 
-	def __init__(self, layout: Union[str, Layout], max_steps: int = 400, agent_view_size: Optional[int] = None,
+	def __init__(self, layout: Union[str, Layout], recipes: List[List[int]] = None, max_steps: int = 400, agent_view_size: Optional[int] = None,
 	             informed_agents: Optional[Sequence[int]] = None, terminate_on_delivery: bool = True, shaped_reward_scale: float = 1.0,
 	             negative_rewards: bool = False, start_cooking_interaction: bool = False, random_agent_positions: bool = False,
 	             random_reset: bool = False):
 
 		self._layout_name = layout if isinstance(layout, str) else 'custom'
+		layout = overcooked_v2_layouts[layout] if isinstance(layout, str) else layout
+		if recipes is not None:
+			recipes = check_recipes(recipes, layout_ingredients(layout))
+			# the wrapped environment gets the same recipes (OvercookedV2's random resets place dishes of its possible recipes)
+			layout = dataclasses.replace(layout, possible_recipes=recipes.tolist())
 		self._env = OvercookedV2(layout=layout, max_steps=max_steps, agent_view_size=agent_view_size, random_reset=random_reset,
 		                         random_agent_positions=random_agent_positions, start_cooking_interaction=start_cooking_interaction,
 		                         negative_rewards=negative_rewards, sample_recipe_on_delivery=False)

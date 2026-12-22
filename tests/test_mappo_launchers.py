@@ -168,7 +168,8 @@ class EvaluationWrapperTests(unittest.TestCase):
 			command.write_text(content, encoding='utf-8')
 			command.chmod(0o755)
 		# Copies, so that the sbatch scripts written next to the wrapper stay in the temporary directory
-		for name in ('run_test_mappo_collaboration_slurm.sh', 'run_test_lb_legible_collaboration_slurm.sh', 'run_test_mappo_collaboration.py', 'lb_dqn_config.py'):
+		for name in ('run_test_mappo_collaboration_slurm.sh', 'run_test_lb_legible_collaboration_slurm.sh', 'run_test_mappo_collaboration.py', 'lb_dqn_config.py',
+		             'overcooked_recipes.py'):
 			shutil.copy(ROOT / 'scripts' / name, self.dir / name)
 
 	def run_wrapper(self, host, *args):
