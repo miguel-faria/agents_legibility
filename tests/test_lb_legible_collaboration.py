@@ -2,7 +2,6 @@
 
 import numpy as np
 import argparse
-import yaml
 import jax
 import logging
 
@@ -15,6 +14,7 @@ from utilities.tests.legible_collaboration import (LEADER_ID, TOM_ID, RNG_SEED, 
                                                    cnn_input_shape, field_size_and_sight, follower_suffix, is_deadlock, load_architecture, log_run_summary, make_team, make_test_logger,
                                                    resolve_dirs, run_tests, select_model_file, set_team_models, setup_jax, team_model_dirs,
                                                    timestamp, warn_if_best)
+from dl_envs.lb_foraging.food_layouts import DEFAULT_FOOD_LAYOUT, add_food_layout_argument, food_layout_suffix, load_food_locs
 from dl_envs.lb_foraging.lb_foraging_coop import FoodCOOPLBForaging
 from dl_envs.lb_foraging.lb_foraging import Action, Direction
 from dl_algos.dqn import DQNetwork
@@ -32,13 +32,13 @@ class TargetObsTomAgent(TomAgent):
 	leader's true target from its own observation.
 	"""
 
-	def sample_probability(self, obs: Dict[str, np.ndarray], a: int, conf: float) -> jax.Array:
-		goals_likelihood = []
+	def sample_log_likelihood(self, obs: Dict[str, np.ndarray], a: int, conf: float) -> jax.Array:
+		goals_log_likelihood = []
 		for task_id in self._tasks:
 			model = self._sample_models[task_id]
 			q = jax.device_get(model.q_network.apply(model.online_state.params, obs[task_id])[0])
-			goals_likelihood += [np.exp(self._sign * conf * (q[a] - q.max())) / np.sum(np.exp(self._sign * conf * (q - q.max())))]
-		return jax.numpy.array(goals_likelihood)
+			goals_log_likelihood += [self.action_log_likelihood(q, a, conf)]
+		return jax.numpy.array(goals_log_likelihood)
 
 	def get_actions(self, task_id: str, obs: Union[Dict[str, np.ndarray], np.ndarray], logger: Logger = None) -> int:
 		return super().get_actions(task_id, obs[task_id] if isinstance(obs, dict) else obs, logger)
@@ -61,9 +61,10 @@ def follower_class(version: str, oracle: bool) -> type:
 	return OracleTomAgent if oracle else TomAgent
 
 
-def results_suffix(obs_layout: str, version: str, use_jax: bool, oracle: bool, follower_model: str = BEST_MODEL) -> str:
+def results_suffix(obs_layout: str, version: str, use_jax: bool, oracle: bool, follower_model: str = BEST_MODEL,
+                   food_layout: str = DEFAULT_FOOD_LAYOUT) -> str:
 	"""Suffix of the results CSV of a test, so tests with different models or followers never share a file."""
-	return (('' if obs_layout == 'legacy' else '_fixed-obs') + ('_v3' if version == 'v3' else '') + ('_jax' if use_jax else '') +
+	return (('' if obs_layout == 'legacy' else '_fixed-obs') + food_layout_suffix(food_layout) + ('_v3' if version == 'v3' else '') + ('_jax' if use_jax else '') +
 	        ('_oracle' if oracle else '') + follower_suffix(follower_model))
 
 
@@ -348,10 +349,10 @@ def eval_legibility(n_runs: int, test_mode: int, logger: logging.Logger, opt_mod
                     player_level: int, player_sight: int, max_foods: int, max_foods_spawn: int, food_locs: List[Tuple], foods_lvl: int, max_steps: int, gamma: float,
                     num_layers: int, act_function: Callable, layer_sizes: List[int], use_cnn: bool, use_dueling: bool, use_ddqn: bool, data_dir: Path,
                     cnn_properties: List = None, run_paralell: bool = False, use_render: bool = False, start_run: int = 0, obs_layout: str = 'legacy',
-                    version: str = 'v2', use_jax: bool = False, oracle: bool = False, follower_model: str = BEST_MODEL):
+                    version: str = 'v2', use_jax: bool = False, oracle: bool = False, follower_model: str = BEST_MODEL, food_layout: str = DEFAULT_FOOD_LAYOUT):
 
 	# Results of the location-agnostic (v3) models, of the JAX-trained models, of the oracle follower and of cross-play go to their own files
-	layout_suffix = results_suffix(obs_layout, version, use_jax, oracle, follower_model)
+	layout_suffix = results_suffix(obs_layout, version, use_jax, oracle, follower_model, food_layout)
 	leader_models_dir, follower_models_dir = team_model_dirs(test_mode, opt_models_dir, leg_models_dir)
 	if follower_model != BEST_MODEL:
 		# The models are reloaded for the foods left after each pick: a missing one would otherwise cut the runs short
@@ -403,6 +404,7 @@ def main():
 	add_agent_arguments(parser)
 	parser.add_argument('--obs-layout', dest='obs_layout', type=str, default='legacy', choices=['legacy', 'fixed'],
 						help='Observation layout the models were trained with; fixed reads models from the "_fixed-obs" directories')
+	add_food_layout_argument(parser)
 	parser.add_argument('--version', dest='version', type=str, default='v2', choices=['v2', 'v3'],
 						help='Models to evaluate: v2 - one model per food location (train_lb_*_dqn_v2[_jax].py, train_lb_legible_dqn_jax.py); '
 						     'v3 - location-agnostic all_foods models (train_lb_*_dqn_v3[_jax].py), results saved with a "_v3" suffix')
@@ -414,6 +416,7 @@ def main():
 						     'its goal model for that target (the follower models of --mode); results saved with an "_oracle" suffix')
 
 	args = parser.parse_args()
+	food_layout = args.food_layout
 	
 	# Test parameter
 	mode = args.mode
@@ -445,7 +448,7 @@ def main():
 	use_jax = args.use_jax
 	oracle = args.oracle
 	follower_model = args.follower_model
-	layout_suffix = '' if obs_layout == 'legacy' else '_fixed-obs'
+	layout_suffix = ('' if obs_layout == 'legacy' else '_fixed-obs') + food_layout_suffix(food_layout)
 	# JAX-trained models are kept in their own directories, lb_coop_{single,legible}_jax[_vdn]_dqn[_fixed-obs] (as the JAX trainers save them)
 	jax_tag = '_jax' if use_jax else ''
 	
@@ -457,22 +460,21 @@ def main():
 	log_dir, data_dir, models_dir = resolve_dirs(args)
 	log_filename = (('test_lb_coop_legibile%s%s_%dx%d-field_mode-%d_%d-foods_%d-food-level' % ('_jax' if use_jax else '', '_oracle' if oracle else '',
 	                                                                                          field_size[0], field_size[1], mode, n_foods_spawn, food_level)) +
-	                follower_suffix(follower_model) + '_' + timestamp())
+	                food_layout_suffix(food_layout) + follower_suffix(follower_model) + '_' + timestamp())
 	leg_models_dir = models_dir / ('lb_coop_legible%s%s_dqn%s' % (jax_tag, '_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
 	opt_models_dir = models_dir / ('lb_coop_single%s%s_dqn%s' % (jax_tag, '_vdn' if use_vdn else '', layout_suffix)) / ('%dx%d-field' % (field_size[0], field_size[1])) / ('%d-agents' % n_agents)
 	
-	with open(data_dir / 'configs' / 'layouts' / 'lb_foraging' / 'field_configs.yaml') as config_file:
-		config_params = yaml.safe_load(config_file)
-		dict_idx = str(field_size[0]) + 'x' + str(field_size[1])
-		assert dict_idx in list(config_params['food_locs'].keys())
-		food_locs = [tuple(x) for x in config_params['food_locs'][dict_idx]]
+	food_locs = load_food_locs(data_dir, field_size, food_layout)
+	if len(food_locs) != n_foods:
+		# with fewer foods the runs would only ever use the first ones of the layout
+		parser.error('--n-food is %d but the %dx%d field has %d locations in the %s food layout' % (n_foods, *field_size, len(food_locs), food_layout))
 	
 	n_layers, layer_sizes, cnn_properties = load_architecture(data_dir, architecture)
 	logger = make_test_logger('lb_coop_legible_mode_%d_start_%d_foods' % (mode, n_foods_spawn), log_dir / (log_filename + '.log'))
 	
 	eval_legibility(n_runs, mode, logger, opt_models_dir, leg_models_dir, field_size, n_agents, player_level, sight, n_foods, n_foods_spawn, food_locs, food_level,
 	                steps_episode, gamma, n_layers, relu, layer_sizes, use_cnn, use_dueling_dqn, use_ddqn, data_dir, cnn_properties, use_paralell, use_render, start_run,
-	                obs_layout=obs_layout, version=version, use_jax=use_jax, oracle=oracle, follower_model=follower_model)
+	                obs_layout=obs_layout, version=version, use_jax=use_jax, oracle=oracle, follower_model=follower_model, food_layout=food_layout)
 	
 	return 0
 

@@ -6,12 +6,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from dl_envs.lb_foraging.food_layouts import load_food_locs
 from scripts import run_train_lb_vdn_single_dqn_jax as single_launcher
 from scripts import run_train_lb_vdn_legible_dqn_jax as legible_launcher
 from scripts import run_train_lb_vdn_single_dqn as numpy_launcher  # holds the run loop
 
 
-CONFIG_DIR = Path(__file__).resolve().parents[1] / 'scripts' / 'env_configs'
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG_DIR = ROOT / 'scripts' / 'env_configs'
 SINGLE_CONFIG = CONFIG_DIR / 'lb_vdn_single_dqn_jax.toml'
 SINGLE_SLURM_CONFIG = CONFIG_DIR / 'lb_vdn_single_dqn_jax_slurm_s8.toml'
 LEGIBLE_CONFIG = CONFIG_DIR / 'lb_vdn_legible_dqn_jax_local.toml'
@@ -105,16 +107,17 @@ class JaxLauncherTests(unittest.TestCase):
 		# each legible per-field-size config must use the field, budget, JAX and network settings of its optimal counterpart
 		shared = ('N_AGENTS', 'ARCHITECTURE', 'USE_CNN', 'USE_DUELING', 'USE_DDQN', 'BUFFER_SIZE', 'ITERATIONS', 'BATCH_SIZE', 'WARMUP', 'SEEDS',
 		          'N_ENVS', 'CHUNK_STEPS', 'GRAD_STEPS', 'EPS_STEPS', 'EPS_TYPE', 'EPS_DECAY', 'START_EPS', 'FINAL_EPS', 'N_FOODS', 'FIELD_LEN', 'EPISODE_STEPS', 'PLAYER_LEVEL', 'FOOD_LVL', 'LIMITS',
-		          'NO_FORCE_COOP', 'OBS_LAYOUT')
-		for size in (8, 10, 15, 20):
-			with self.subTest(size=size):
-				optimal = single_launcher.load_config(CONFIG_DIR / ('lb_vdn_single_dqn_jax_s%d.toml' % size))
-				legible = legible_launcher.load_config(CONFIG_DIR / ('lb_vdn_legible_dqn_jax_s%d.toml' % size))
+		          'NO_FORCE_COOP', 'OBS_LAYOUT', 'FOOD_LAYOUT', 'VERSION')
+		for size, name in [(size, 's%d' % size) for size in (8, 10, 15, 20, 25, 50)] + [(size, 'slurm_s%d' % size) for size in (25, 50)]:
+			with self.subTest(name=name):
+				optimal = single_launcher.load_config(CONFIG_DIR / ('lb_vdn_single_dqn_jax_%s.toml' % name))
+				legible = legible_launcher.load_config(CONFIG_DIR / ('lb_vdn_legible_dqn_jax_%s.toml' % name))
 				self.assertEqual(legible.FIELD_LEN, size)
 				self.assertEqual(legible.N_PLAYERS, legible.N_AGENTS)
+				self.assertEqual(len(load_food_locs(ROOT / 'data', (size, size), optimal.FOOD_LAYOUT)), optimal.N_FOODS)
 				for key in shared:
 					self.assertEqual(getattr(legible, key), getattr(optimal, key), key)
-				commands = run_launcher(legible_launcher, CONFIG_DIR / ('lb_vdn_legible_dqn_jax_s%d.toml' % size))
+				commands = run_launcher(legible_launcher, CONFIG_DIR / ('lb_vdn_legible_dqn_jax_%s.toml' % name))
 				self.assertEqual(len(commands), legible.LIMITS[1] - legible.LIMITS[0] + 1)
 				self.assertEqual(option(commands[0], '--field-size'), str(size))
 

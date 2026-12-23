@@ -48,6 +48,7 @@ _BLACK = (0, 0, 0)
 _WHITE = (255, 255, 255)
 _GREEN = (0, 255, 0)
 _RED = (255, 0, 0)
+_GREY = (128, 128, 128)
 
 
 def get_display(spec):
@@ -112,6 +113,7 @@ class Viewer(object):
         self.window.dispatch_events()
 
         self._draw_grid()
+        self._draw_walls(env)
         self._draw_food(env)
         self._draw_players(env)
 
@@ -132,6 +134,19 @@ class Viewer(object):
             batch.add(2, gl.GL_LINES, None, ("v2f", (0, h_grid_size * r, w_grid_size * self.cols, h_grid_size * r)), ("c3B", (*_WHITE, *_WHITE)))
         for c in range(self.cols + 1):
             batch.add(2, gl.GL_LINES, None, ("v2f", (w_grid_size * c, 0, w_grid_size * c, h_grid_size * self.rows)), ("c3B", (*_WHITE, *_WHITE)))
+        batch.draw()
+
+    def _draw_walls(self, env):
+        walls = getattr(env, 'walls', [])  # only LBForagingWalls has walls
+        if len(walls) == 0:
+            return
+        batch = pyglet.graphics.Batch()
+        w_grid_size = self.window.width / self.cols
+        h_grid_size = self.window.height / self.rows
+        for row, col in walls:
+            left, right = w_grid_size * col, w_grid_size * (col + 1)
+            bottom, top = self.window.height - h_grid_size * (row + 1), self.window.height - h_grid_size * row
+            batch.add(4, gl.GL_QUADS, None, ("v2f", (left, bottom, right, bottom, right, top, left, top)), ("c3B", _GREY * 4))
         batch.draw()
 
     def _draw_food(self, env):

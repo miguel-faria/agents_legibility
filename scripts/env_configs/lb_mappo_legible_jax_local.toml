@@ -70,3 +70,4 @@ FOOD_LVL = 2
 LIMITS = [2, 8]                # foods spawned (with 1 there is nothing to tell apart); the collaboration tests use 6 (SPAWN_FOODS)
 NO_FORCE_COOP = false
 OBS_LAYOUT = "legacy"          # same layout as the DQN models the MAPPO pairs are compared with
+FOOD_LAYOUT = "default"        # a layout of data/configs/layouts/lb_foraging/food_layouts.yaml, N_FOODS must be its number of foods (optional)

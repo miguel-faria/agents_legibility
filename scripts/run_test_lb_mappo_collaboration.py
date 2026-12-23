@@ -48,6 +48,8 @@ def build_args(argv=None):
 	parser.add_argument('--follower-model', dest='follower_model', type=str, default='', help='Follower models: best or a training seed (default: the leader\'s)')
 	parser.add_argument('--sample-actions', dest='sample_actions', action='store_true', help='Sample the actions instead of taking the greedy ones')
 	parser.add_argument('--obs-layout', dest='obs_layout', type=str, default=OBS_LAYOUT, choices=['legacy', 'fixed'], help='Observation layout of the models')
+	parser.add_argument('--food-layout', dest='food_layout', type=str, default='default',
+	                    help='Food layout the models were trained with (food_layouts.yaml), --max-foods must be its number of locations')
 	parser.add_argument('--data-dir', type=str, default='', help='Data directory')
 	parser.add_argument('--models-dir', type=str, default='', help='Model directory')
 	parser.add_argument('--logs-dir', type=str, default='', help='Logs directory')
@@ -58,6 +60,7 @@ def build_args(argv=None):
 	           % (args.tests, args.start_run, args.goal_access, shlex.quote(args.leader_model), N_AGENTS, PLAYER_LVL, args.field_len, args.max_foods,
 	              FOOD_LEVEL, args.steps, args.spawn_foods, args.obs_layout, PRECOMP_FRAC))
 	command += ((' --follower-model %s' % shlex.quote(args.follower_model) if args.follower_model else '') +
+	            (' --food-layout %s' % shlex.quote(args.food_layout) if args.food_layout != 'default' else '') +
 	            (' --legible' if args.legible else '') + (' --follower-variant %s' % args.follower_variant if args.follower_variant else '') +
 	            (' --sample-actions' if args.sample_actions else '') + (' --use_gpu' if USE_GPU else '') +
 	            (' --models-dir %s' % shlex.quote(args.models_dir) if args.models_dir else '') +

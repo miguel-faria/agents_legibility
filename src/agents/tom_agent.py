@@ -10,10 +10,15 @@ from logging import Logger
 
 
 class TomAgent(Agent):
+	"""
+	Follower that infers the leader's task from its actions (Bayesian inference with Boltzmann likelihoods) and acts for the most likely one.
+	The evidence is accumulated as a sum of log-likelihoods: the product of the likelihoods underflows to 0 for every task after about 50
+	steps in float32, which would discard the belief and make every later prediction random.
+	"""
 	
 	_goal_prob: jnp.ndarray
 	_sample_models: Dict[str, DQNetwork]
-	_interaction_likelihoods: jnp.ndarray
+	_log_likelihoods: jnp.ndarray		# per task, sum of the log-likelihoods of the leader's actions since the last reset
 	_sign: float
 	_predict_task: str
 	
@@ -22,7 +27,7 @@ class TomAgent(Agent):
 		super().__init__(agent_id, goal_models, rng_seed)
 		self._sample_models = sample_models
 		self._goal_prob = jnp.array([])
-		self._interaction_likelihoods = jnp.array([])
+		self._log_likelihoods = jnp.array([])
 		self._sign = sign
 		self._predict_task = ''
 	
@@ -31,8 +36,8 @@ class TomAgent(Agent):
 		return self._goal_prob
 	
 	@property
-	def interaction_likelihoods(self) -> jnp.ndarray:
-		return self._interaction_likelihoods
+	def log_likelihoods(self) -> jnp.ndarray:
+		return self._log_likelihoods
 	
 	@property
 	def predict_task(self) -> str:
@@ -60,45 +65,45 @@ class TomAgent(Agent):
 		self._tasks = interaction_tasks.copy()
 		self._n_tasks = len(interaction_tasks)
 		self._goal_prob = jnp.ones(self._n_tasks) / self._n_tasks
-		self._interaction_likelihoods = jnp.ones(self._n_tasks)
+		self._log_likelihoods = jnp.zeros(self._n_tasks)
 		self._predict_task = interaction_tasks[0]
 	
 	def reset_inference(self, tasks: List = None):
 		if tasks:
 			self._tasks = tasks.copy()
 			self._n_tasks = len(self._tasks)
-		self._interaction_likelihoods = jnp.ones(self._n_tasks)
+		self._log_likelihoods = jnp.zeros(self._n_tasks)
 		self._goal_prob = jnp.ones(self._n_tasks) / self._n_tasks
 		self._predict_task = self._tasks[0]
 	
-	def sample_probability(self, obs: jnp.ndarray, a: int, conf: float) -> jnp.ndarray:
-		goals_likelihood = []
+	def action_log_likelihood(self, q: jnp.ndarray, a: int, conf: float) -> jnp.ndarray:
+		"""Log-probability of action a under the Boltzmann policy of the Q-values q."""
+		return jax.nn.log_softmax(self._sign * conf * jnp.asarray(q))[a]
+	
+	def sample_log_likelihood(self, obs: jnp.ndarray, a: int, conf: float) -> jnp.ndarray:
+		"""Log-likelihood of the leader's action a for each task, in the order of the task list."""
+		goals_log_likelihood = []
 		
 		for task_id in self._tasks:
 			q = jax.device_get(self._sample_models[task_id].q_network.apply(self._sample_models[task_id].online_state.params, obs)[0])
-			goals_likelihood += [jnp.exp(self._sign * conf * (q[a] - q.max())) / jnp.sum(jnp.exp(self._sign * conf * (q - q.max())))]
-
-		goals_likelihood = jnp.array(goals_likelihood)
-		return goals_likelihood
+			goals_log_likelihood += [self.action_log_likelihood(q, a, conf)]
+		
+		return jnp.array(goals_log_likelihood)
+	
+	def _most_likely_task(self) -> Tuple[str, float]:
+		"""Task with the highest posterior (random among ties) and its probability."""
+		log_posterior = jnp.log(self._goal_prob) + self._log_likelihoods
+		max_idx = jnp.argwhere(log_posterior == jnp.amax(log_posterior)).ravel()
+		self._rng_key, subkey = jax.random.split(self._rng_key)
+		task_idx = int(jax.random.choice(subkey, max_idx))
+		return self._tasks[task_idx], float(jax.nn.softmax(log_posterior)[task_idx])
 	
 	def task_inference(self, logger: Optional[Logger]) -> str:
 		if logger is not None and not self._tasks:
 			logger.info('[ERROR]: List of possible tasks not defined!!')
 			return ''
 		
-		if len(self._interaction_likelihoods) > 0:
-			likelihood = jnp.cumprod(jnp.array(self._interaction_likelihoods), axis=0)[-1]
-		else:
-			likelihood = jnp.zeros(self._n_tasks)
-		goals_prob = self._goal_prob * likelihood
-		goals_prob_sum = goals_prob.sum()
-		if goals_prob_sum == 0:
-			p_max = jnp.ones(self._n_tasks) / self._n_tasks
-		else:
-			p_max = goals_prob / goals_prob_sum
-		high_likelihood = jnp.argwhere(p_max == jnp.amax(p_max)).ravel()
-		self._rng_key, subkey = jax.random.split(self._rng_key)
-		return self._tasks[jax.random.choice(subkey, high_likelihood)]
+		return self._most_likely_task()[0]
 	
 	def bayesian_task_inference(self, sample: Tuple[jnp.ndarray, int], conf: float, logger: Optional[Logger]) -> Tuple[str, float]:
 		
@@ -107,23 +112,9 @@ class TomAgent(Agent):
 			return '', -1
 		
 		state, action = sample
-		sample_prob = self.sample_probability(state, action, conf)
-		self._interaction_likelihoods = jnp.vstack((self._interaction_likelihoods, sample_prob))
+		self._log_likelihoods = self._log_likelihoods + self.sample_log_likelihood(state, action, conf)
 		
-		likelihoods = jnp.cumprod(self._interaction_likelihoods, axis=0)[-1]
-		goals_prob = likelihoods * self._goal_prob
-		goals_prob_sum = goals_prob.sum()
-		if goals_prob_sum == 0:
-			p_max = jnp.ones(self._n_tasks) / self._n_tasks
-		else:
-			p_max = goals_prob / goals_prob_sum
-		max_idx = jnp.argwhere(p_max == jnp.amax(p_max)).ravel()
-		self._rng_key, subkey = jax.random.split(self._rng_key)
-		max_task_prob = jax.random.choice(subkey, max_idx)
-		task_conf = float(p_max[max_task_prob])
-		task_id = self._tasks[max_task_prob]
-		
-		return task_id, task_conf
+		return self._most_likely_task()
 	
 	def action(self, obs: jnp.ndarray, sample: Tuple[jnp.ndarray, int], conf: float, logger: Optional[Logger], task: str = '') -> int:
 		if task == '':

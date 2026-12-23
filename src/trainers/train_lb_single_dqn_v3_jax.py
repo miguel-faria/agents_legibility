@@ -9,8 +9,8 @@ The training loop is the vectorised one of train_lb_single_dqn_v2_jax.py (see lb
 stepped with `vmap`, `--chunk-steps` steps per jitted `lax.scan` call.
 
 Model/checkpoint names (all_foods_single_model) are the same as train_lb_single_dqn_v3.py, but the models go to the JAX directory
-models/lb_coop[_mixed]_single[_vdn]_dqn[_fixed-obs]_jax/ (as train_lb_single_dqn_v2_jax.py), apart from the NumPy ones. The best success rates are recorded in a JAX-only performance
-file, train_performances[_vdn]_<n>a[_mixed][_fixed-obs]_all_foods_jax.yaml, separate from v3's.
+models/lb_coop[_mixed]_single[_vdn]_dqn[_fixed-obs][_foods-<layout>]_jax/ (as train_lb_single_dqn_v2_jax.py), apart from the NumPy ones. The best success rates are recorded in a JAX-only performance
+file, train_performances[_vdn]_<n>a[_mixed][_fixed-obs][_foods-<layout>]_all_foods_jax.yaml, separate from v3's.
 
 Differences to v3:
 	- the differences of train_lb_single_dqn_v2_jax.py to v2 (step counters with --n-envs > 1, exact stop at --iterations episodes, --eps-steps, logging per
@@ -30,9 +30,10 @@ import optax
 import wandb
 
 from dl_algos.dqn import DQNetwork, EPS_TYPE
+from dl_envs.lb_foraging.food_layouts import add_food_layout_argument, food_layout_suffix, load_food_locs
 from dl_utilities.performance_records import read_seed_record, record_seed_result, seed_trained, seeds_to_train
 from trainers.lb_jax_common import (make_eps_fn, make_q_values, make_loss, make_update, make_train_chunk, make_evaluate_policy, greedy_random_ties, eps_schedule,
-                                    save_model, load_checkpoint, train_lb_model, log_tests, add_jax_args, check_positive, parse_field, load_food_locs,
+                                    save_model, load_checkpoint, train_lb_model, log_tests, add_jax_args, check_positive, parse_field,
                                     load_architecture, setup_logging, obs_storage_dtype, make_envs, curriculum_model_path, configure_jax)
 from pathlib import Path
 from datetime import datetime
@@ -113,6 +114,7 @@ def args_parser():
 	parser.add_argument('--food-level', dest='food_level', type=int, required=True, help='Level of the food items')
 	parser.add_argument('--steps-episode', dest='max_steps', type=int, required=True, help='Maximum number of steps an episode can to take')
 	parser.add_argument('--n-foods-spawn', dest='n_foods_spawn', type=int, required=True, help='Number of foods to be spawned for training.')
+	add_food_layout_argument(parser)
 	parser.add_argument('--no-force-coop', dest='no_force_coop', action='store_true', help='Flag denoting that the agents do not need to pick all items in full cooperation')
 
 	return parser.parse_args()
@@ -164,9 +166,9 @@ def main():
 		Path.mkdir(directory, parents=True, exist_ok=True)
 	tracker_dir = args.tracker_dir if args.tracker_dir != '' else log_dir
 	start_time = now.strftime("%Y%m%d-%H%M%S")
-	layout_suffix = '' if obs_layout == 'legacy' else '_fixed-obs'
+	layout_suffix = ('' if obs_layout == 'legacy' else '_fixed-obs') + food_layout_suffix(args.food_layout)
 	log_filename = ('train_lb_coop_single_v3_jax_dqn_%dx%d-field_%d-agents_%d-foods_%d-food-level' % (field_size[0], field_size[1], n_agents, n_foods_spawn,
-	                                                                                                   food_level)) + '_' + start_time
+	                                                                                                   food_level)) + food_layout_suffix(args.food_layout) + '_' + start_time
 	model_path = (models_dir / ('lb_coop%s_single_jax%s_dqn%s' % ('_mixed' if not force_coop else '', '_vdn' if use_vdn else '', layout_suffix)) /
 	              ('%dx%d-field' % field_size) / ('%d-agents' % n_agents) / ('%d-foods_%d-food-level' % (n_foods_spawn, food_level)))
 	perf_file = (data_dir / 'performances' / 'lb_foraging' /
@@ -176,7 +178,7 @@ def main():
 	# Per-seed record of the all-foods model (performance_records.record_seed_result)
 	train_acc = read_seed_record(perf_file, [field_idx, food_idx])
 
-	food_locs = load_food_locs(data_dir, field_size)
+	food_locs = load_food_locs(data_dir, field_size, args.food_layout)
 	if len(food_locs) != n_foods:
 		print('The JAX environment needs one observation slot per food location: --n-food is %d but the %s layout has %d locations'
 		      % (n_foods, field_idx, len(food_locs)))
@@ -248,7 +250,7 @@ def main():
 							"n_envs": n_envs,
 							"chunk_steps": args.chunk_steps,
 							"grad_steps": args.grad_steps,
-							"obs_layout": obs_layout,
+							"obs_layout": obs_layout, "food_layout": args.food_layout,
 							"trainer": "v3_jax",
 					},
 					dir=tracker_dir,
@@ -287,6 +289,7 @@ def main():
 			logger.info('Passed %d tests out of %d' % (tests_passed, N_TESTS))
 			logger.info('Average number of steps per test: %d' % np.mean(length))
 			if use_tracker:
+				wandb.log({tracker_panel + "-charts/performance/test_average_steps": np.mean(length), tracker_panel + "-charts/control/iteration": trained_episodes})
 				wandb.log({tracker_panel + "-charts/performance/test_success_rate": tests_passed / N_TESTS, tracker_panel + "-charts/control/iteration": trained_episodes})
 
 			logger.info('Recording seed %d results' % seed)

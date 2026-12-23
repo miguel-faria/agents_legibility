@@ -7,9 +7,11 @@ The run loop and command builder are those of run_train_lb_vdn_single_dqn.py, th
 if __package__:
 	from .mappo_config import GOAL_ACCESS, check_mappo_config, load_toml_config, mappo_schema, shared_args
 	from .run_train_lb_vdn_single_dqn import OBS_LAYOUTS, TRAINERS_DIR, trainer_command, main as launch
+	from .run_train_lb_vdn_single_dqn_jax import OPTIONAL, food_layout_args
 else:
 	from mappo_config import GOAL_ACCESS, check_mappo_config, load_toml_config, mappo_schema, shared_args
 	from run_train_lb_vdn_single_dqn import OBS_LAYOUTS, TRAINERS_DIR, trainer_command, main as launch
+	from run_train_lb_vdn_single_dqn_jax import OPTIONAL, food_layout_args
 
 
 TRAINER = 'train_lb_mappo_jax.py'
@@ -20,7 +22,7 @@ CHOICES = {'GOAL_ACCESS': GOAL_ACCESS, 'OBS_LAYOUT': OBS_LAYOUTS}
 
 
 def load_config(path):
-	return check_mappo_config(load_toml_config(path, CONFIG_SCHEMA, CHOICES))
+	return check_mappo_config(load_toml_config(path, CONFIG_SCHEMA, CHOICES, OPTIONAL))
 
 
 def mappo_args(config, n_foods_spawn):
@@ -28,7 +30,7 @@ def mappo_args(config, n_foods_spawn):
 	return (shared_args(config) +
 			" --nagents %d --obs-layout %s --player-level %d --field-size %d --n-food %d --food-level %d --steps-episode %d --n-foods-spawn %d"
 			% (config.N_AGENTS, config.OBS_LAYOUT, config.PLAYER_LEVEL, config.FIELD_LEN, config.N_FOODS, config.FOOD_LVL, config.EPISODE_STEPS,
-			   n_foods_spawn) + (" --no-force-coop" if config.NO_FORCE_COOP else ""))
+			   n_foods_spawn) + (" --no-force-coop" if config.NO_FORCE_COOP else "") + food_layout_args(config))
 
 
 def build_command(config, n_foods_spawn):

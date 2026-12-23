@@ -28,8 +28,8 @@ import logging
 import numpy as np
 import jax
 import jax.numpy as jnp
-import yaml
 
+from dl_envs.lb_foraging.food_layouts import add_food_layout_argument, food_layout_suffix, load_food_locs
 from dl_envs.lb_foraging.lb_foraging_coop import FoodCOOPLBForaging
 from dl_envs.lb_foraging_jax import LBForagingJax
 from trainers.lb_jax_mappo_common import MAPPONetworks, SequentialObjectivesEnv, SeqState, load_model_config
@@ -166,6 +166,7 @@ def main(argv: Optional[List[str]] = None):
 	parser.add_argument('--steps-episode', dest='max_steps', type=int, required=True, help='Maximum number of steps of a run')
 	parser.add_argument('--n-foods-spawn', dest='n_foods_spawn', type=int, required=True, help='Number of foods spawned at the start of each run')
 	parser.add_argument('--obs-layout', dest='obs_layout', type=str, default='legacy', choices=['legacy', 'fixed'], help='Observation layout of the models')
+	add_food_layout_argument(parser)
 	parser.add_argument('--no-force-coop', dest='no_force_coop', action='store_true', help='Models of the mixed scenario (lb_coop_mixed_mappo*)')
 	args = parser.parse_args(argv)
 
@@ -179,16 +180,16 @@ def main(argv: Optional[List[str]] = None):
 		return 1
 	field_size, sight = field
 	log_dir, data_dir, models_dir = resolve_dirs(args)
-	with open(data_dir / 'configs' / 'layouts' / 'lb_foraging' / 'field_configs.yaml') as config_file:
-		food_locs = [tuple(x) for x in yaml.safe_load(config_file)['food_locs']['%dx%d' % field_size]]
+	food_locs = load_food_locs(data_dir, field_size, args.food_layout)
 	if len(food_locs) != args.n_foods:
 		parser.error('--n-food is %d but the %dx%d layout has %d food locations' % (args.n_foods, *field_size, len(food_locs)))
 
 	greedy = not args.sample_actions
-	name = pair_name(variant, 'field_%d-%d_foods-%d_agents-%d%s' % (*field_size, args.n_foods_spawn, args.n_agents, '' if args.obs_layout == 'legacy' else '_fixed-obs'),
+	name = pair_name(variant, 'field_%d-%d_foods-%d_agents-%d%s' % (*field_size, args.n_foods_spawn, args.n_agents, 
+	                                                                          ('' if args.obs_layout == 'legacy' else '_fixed-obs') + food_layout_suffix(args.food_layout)),
 	                 args.leader_model, follower_model, greedy, follower_variant)
 	config_path = Path('%dx%d-field' % field_size) / ('%d-agents' % args.n_agents) / ('%d-foods_%d-food-level' % (args.n_foods_spawn, args.food_level))
-	config_dirs = tuple(models_dir / model_dir_name(not args.no_force_coop, role_variant, args.obs_layout) / config_path
+	config_dirs = tuple(models_dir / model_dir_name(not args.no_force_coop, role_variant, args.obs_layout, args.food_layout) / config_path
 	                    for role_variant in (variant, follower_variant))
 	runs = list(range(args.start_run, args.nruns))
 

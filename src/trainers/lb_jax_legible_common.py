@@ -32,12 +32,13 @@ import optax
 import wandb
 
 from dl_algos.dqn import DQNetwork, EPS_TYPE, load_model_parameters
+from dl_envs.lb_foraging.food_layouts import add_food_layout_argument, food_layout_suffix, load_food_locs
 from dl_envs.lb_foraging_jax import LBForagingJax
 from dl_utilities.performance_records import read_seed_record, record_seed_result, seed_trained, seeds_to_train
 from trainers.lb_jax_common import (BufferState, init_buffer, buffer_indices, buffer_add, eps_schedule, make_q_values, greedy_random_ties, make_loss,
                                     make_update, make_next_state_values, make_learning_step, make_autoreset_step, reset_envs, make_evaluate_policy,
                                     init_train_state, init_q_params, run_train_chunks, save_model, load_checkpoint, log_tests, add_jax_args, check_positive,
-                                    parse_field, load_food_locs, load_architecture, setup_logging, obs_storage_dtype, make_envs, curriculum_model_path,
+                                    parse_field, load_architecture, setup_logging, obs_storage_dtype, make_envs, curriculum_model_path,
                                     configure_jax, counted_episodes, make_guarded_scan, make_eps_fn, MODEL_SUFFIX)
 from flax import struct
 from flax.training.train_state import TrainState
@@ -410,6 +411,7 @@ def legible_args_parser(description: str) -> argparse.Namespace:
 	parser.add_argument('--food-level', dest='food_level', type=int, required=True, help='Level of the food items')
 	parser.add_argument('--steps-episode', dest='max_steps', type=int, required=True, help='Maximum number of steps an episode can to take')
 	parser.add_argument('--n-foods-spawn', dest='n_foods_spawn', type=int, required=True, help='Number of foods to be spawned for training.')
+	add_food_layout_argument(parser)
 	parser.add_argument('--no-force-coop', dest='no_force_coop', action='store_true', help='Flag denoting that the agents do not need to pick all items in full cooperation')
 
 	return parser.parse_args()
@@ -467,10 +469,10 @@ def run_legible_training(args: argparse.Namespace, all_foods: bool) -> None:
 		Path.mkdir(directory, parents=True, exist_ok=True)
 	tracker_dir = args.tracker_dir if args.tracker_dir != '' else log_dir
 	start_time = now.strftime("%Y%m%d-%H%M%S")
-	layout_suffix = '' if obs_layout == 'legacy' else '_fixed-obs'
+	layout_suffix = ('' if obs_layout == 'legacy' else '_fixed-obs') + food_layout_suffix(args.food_layout)
 	mixed = '_mixed' if not force_coop else ''
 	log_filename = ('train_lb_coop_legible_%s%s_dqn_%dx%d-field_%d-agents_%d-foods_%d-food-level' % (version, '_vdn' if use_vdn else '', field_size[0], field_size[1],
-	                                                                                                  n_agents, n_foods_spawn, food_level)) + '_' + start_time
+	                                                                                                  n_agents, n_foods_spawn, food_level)) + food_layout_suffix(args.food_layout) + '_' + start_time
 	config_dirs = Path('%dx%d-field' % field_size) / ('%d-agents' % n_agents) / ('%d-foods_%d-food-level' % (n_foods_spawn, food_level))
 	models_path = models_dir / ('lb_coop%s_legible_jax%s_dqn%s' % (mixed, '_vdn' if use_vdn else '', layout_suffix)) / config_dirs
 	# the optimal models must have been trained by the JAX trainers with the same observation layout
@@ -484,7 +486,7 @@ def run_legible_training(args: argparse.Namespace, all_foods: bool) -> None:
 		"""Keys of the per-seed record of a target: one record for the all-foods model, one per location otherwise."""
 		return [field_idx, food_idx] if all_foods else [field_idx, food_idx, '%s, %s' % (loc[0], loc[1])]
 
-	food_locs = load_food_locs(data_dir, field_size)
+	food_locs = load_food_locs(data_dir, field_size, args.food_layout)
 	if len(food_locs) != n_foods:
 		print('The JAX environment needs one observation slot per food location: --n-food is %d but the %s layout has %d locations'
 		      % (n_foods, field_idx, len(food_locs)))
@@ -572,7 +574,7 @@ def run_legible_training(args: argparse.Namespace, all_foods: bool) -> None:
 							"batch_size": args.batch_size,
 							"curriculum_learning": 'no' if not (args.use_higher_model or args.use_lower_model) else ('lower_model' if args.use_lower_model else 'higher_model'),
 							"full_cooperation": force_coop,
-							"obs_layout": obs_layout,
+							"obs_layout": obs_layout, "food_layout": args.food_layout,
 							"seed": seed,
 							"use_vdn": use_vdn,
 							"n_envs": n_envs,
@@ -627,8 +629,8 @@ def run_legible_training(args: argparse.Namespace, all_foods: bool) -> None:
 				logger.info('Passed %d tests out of %d%s' % (tests_passed, N_TESTS, '' if all_foods else ' for location %dx%d' % (loc[0], loc[1])))
 				logger.info('Average number of steps per test: %d' % np.mean(length))
 				if use_tracker:
-					wandb.log({tracker_panel + "-charts/performance/test_success_rate": tests_passed / N_TESTS,
-					           tracker_panel + "-charts/control/iteration": trained_episodes})
+					wandb.log({tracker_panel + "-charts/performance/test_average_steps": np.mean(length), tracker_panel + "-charts/control/iteration": trained_episodes})
+					wandb.log({tracker_panel + "-charts/performance/test_success_rate": tests_passed / N_TESTS, tracker_panel + "-charts/control/iteration": trained_episodes})
 
 				logger.info('Recording seed %d results' % seed)
 				if record_seed_result(perf_file, record_keys(loc), seed, start_time, tests_passed / N_TESTS):

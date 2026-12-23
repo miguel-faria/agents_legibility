@@ -231,6 +231,7 @@ def main():
 			logger.info('Passed %d tests out of %d' % (tests_passed, N_TESTS))
 			logger.info('Average number of steps per test: %d' % np.mean(length))
 			if use_tracker:
+				wandb.log({tracker_panel + "-charts/performance/test_average_steps": np.mean(length), tracker_panel + "-charts/control/iteration": trained_episodes})
 				wandb.log({tracker_panel + "-charts/performance/test_success_rate": tests_passed / N_TESTS, tracker_panel + "-charts/control/iteration": trained_episodes})
 
 			logger.info('Recording seed %d results' % seed)

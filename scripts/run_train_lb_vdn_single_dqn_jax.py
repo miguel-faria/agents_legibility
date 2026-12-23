@@ -5,6 +5,8 @@ ENV.LIMITS. TRAIN.VERSION selects the trainer: "v2" -> src/trainers/train_lb_sin
 "v3" -> src/trainers/train_lb_single_dqn_v3_jax.py (one location-agnostic model). Example: scripts/env_configs/lb_vdn_single_dqn_jax.toml.
 Schema, flags and run loop extend those of run_train_lb_vdn_single_dqn.py; the JAX checks and flags are shared with the legible JAX launcher.
 """
+import shlex
+
 if __package__:
 	from .lb_dqn_config import load_config as load_toml_config
 	from .run_train_lb_vdn_single_dqn import (CONFIG_SCHEMA as NUMPY_SCHEMA, CHOICES as NUMPY_CHOICES, CYCLE_KEYS, OBS_LAYOUTS, TRAINERS_DIR,
@@ -33,6 +35,8 @@ CONFIG_SCHEMA = {
 	'ENV': jax_env_schema(NUMPY_SCHEMA['ENV']),
 }
 CHOICES = dict(NUMPY_CHOICES, OBS_LAYOUT=OBS_LAYOUTS)
+# FOOD_LAYOUT: a layout of data/configs/layouts/lb_foraging/food_layouts.yaml, shared by every LB JAX launcher (DQN and MAPPO)
+OPTIONAL = {'ENV': {'FOOD_LAYOUT': (str, 'default')}}
 
 
 def check_config(config):
@@ -45,13 +49,17 @@ def check_config(config):
 
 
 def load_config(path):
-	return check_config(load_toml_config(path, CONFIG_SCHEMA, dict(CHOICES, VERSION=tuple(TRAINERS))))
+	return check_config(load_toml_config(path, CONFIG_SCHEMA, dict(CHOICES, VERSION=tuple(TRAINERS)), optional=OPTIONAL))
+
+
+def food_layout_args(config):
+	return " --food-layout %s" % shlex.quote(config.FOOD_LAYOUT) if config.FOOD_LAYOUT != 'default' else ""
 
 
 def jax_args(config):
 	"""Flags of the JAX trainers only (optimal and legible)."""
 	return (" --n-envs %d --chunk-steps %d --grad-steps %d --eps-steps %d --obs-layout %s"
-			% (config.N_ENVS, config.CHUNK_STEPS, config.GRAD_STEPS, config.EPS_STEPS, config.OBS_LAYOUT))
+			% (config.N_ENVS, config.CHUNK_STEPS, config.GRAD_STEPS, config.EPS_STEPS, config.OBS_LAYOUT) + food_layout_args(config))
 
 
 def build_command(config, n_foods_spawn):

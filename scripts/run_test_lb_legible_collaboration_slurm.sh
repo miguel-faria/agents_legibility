@@ -118,7 +118,8 @@ esac
 # SAMPLE_ACTIONS (boolean, default false: greedy actions), LEGIBLE (boolean, default false: teams with a legible leader, needs
 # GOAL_ACCESS "leader") and FOLLOWER_VARIANT ("baseline", "informed", "blind" or "legible": mixed pairs, the follower comes from a team of
 # that variant; default "": the leader's team).
-# Both: [ENV] FIELD_LEN, MAX_FOODS, SPAWN_FOODS.
+# Both: [ENV] FIELD_LEN, MAX_FOODS, SPAWN_FOODS and optional FOOD_LAYOUT (a layout of data/configs/layouts/lb_foraging/food_layouts.yaml,
+# default "default": the locations of field_configs.yaml; MAX_FOODS must be its number of locations).
 read_config() {
   python - "$1" "$2" <<'EOF'
 import re
@@ -135,6 +136,7 @@ else:
 	KEYS = {'TEST': {'N_TESTS': 'max_tests', 'MODE': 'test_mode', 'START_RUN': 'start_run', 'TESTS_PER_JOB': 'tests_job'},
 	        'ENV': {'FIELD_LEN': 'field_len', 'MAX_FOODS': 'max_foods', 'SPAWN_FOODS': 'max_spawn_foods'}}
 	OPTIONAL = {'TEST': {'JAX': False, 'ORACLE': False, 'FOLLOWER_MODEL': 'best'}}
+OPTIONAL['ENV'] = {'FOOD_LAYOUT': 'default'}
 try:
 	with open(path, 'rb') as config_file:
 		config = tomllib.load(config_file)
@@ -189,12 +191,15 @@ if mappo:
 for key in ('LEADER_MODEL', 'FOLLOWER_MODEL'):
 	if key in options and options[key] not in ('', 'best') and not re.fullmatch(r'[0-9]+', options[key]):
 		errors.append('%s must be "best" or a training seed' % key)
+if not re.fullmatch(r'[A-Za-z0-9_-]+', options.get('FOOD_LAYOUT', 'default')):
+	errors.append('FOOD_LAYOUT must be the name of a food layout')
 if errors:
 	sys.exit('Invalid configuration file %s:\n  %s' % (path, '\n  '.join(errors)))
 
 for keys in KEYS.values():
 	for key, var in keys.items():
 		print('%s=%d' % (var, values[key]))
+print('food_layout=%s' % (options['FOOD_LAYOUT'] if options['FOOD_LAYOUT'] != 'default' else ''))
 if mappo:
 	follower = options['FOLLOWER_MODEL'] or options['LEADER_MODEL']
 	print('goal_access=%s' % options['GOAL_ACCESS'])
@@ -222,6 +227,12 @@ else
   test_cmd="python ${script_path}/run_test_lb_legible_collaboration.py --mode ${test_mode} --field-len ${field_len} --max-foods ${max_foods} --spawn-foods ${max_spawn_foods}${jax_flag}${oracle_flag}${follower_seed:+ --follower-model ${follower_seed}}"
   tag="${test_mode}${jax_flag:+_jax}${oracle_flag:+_oracle}${follower_seed:+_F${follower_seed}}"
   echo "Configuration $config: $max_tests tests from run $start_run, mode $test_mode, $tests_job tests per job, field $field_len, $max_foods foods, $max_spawn_foods spawned${jax_flag:+, JAX-trained models}${oracle_flag:+, oracle follower}${follower_seed:+, follower of seed ${follower_seed}}"
+fi
+
+if [ -n "$food_layout" ]; then
+  test_cmd="${test_cmd} --food-layout ${food_layout}"
+  tag="${tag}_foods-${food_layout}"
+  echo "Food layout $food_layout"
 fi
 
 n_tests=$(( max_tests - start_run))

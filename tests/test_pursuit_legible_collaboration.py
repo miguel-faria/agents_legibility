@@ -40,13 +40,13 @@ class PursuitTomAgent(TomAgent):
 	def _model_id(self) -> str:
 		return next(iter(self._goal_models))
 
-	def sample_probability(self, obs: List[jnp.ndarray], a: int, conf: float) -> jnp.ndarray:
+	def sample_log_likelihood(self, obs: List[jnp.ndarray], a: int, conf: float) -> jnp.ndarray:
 		model = self._sample_models[self._model_id()]
-		goals_likelihood = []
+		goals_log_likelihood = []
 		for task_idx in range(self._n_tasks):
 			q = jax.device_get(model.q_network.apply(model.online_state.params, obs[task_idx])[0])
-			goals_likelihood += [jnp.exp(self._sign * conf * (q[a] - q.max())) / jnp.sum(jnp.exp(self._sign * conf * (q - q.max())))]
-		return jnp.array(goals_likelihood)
+			goals_log_likelihood += [self.action_log_likelihood(q, a, conf)]
+		return jnp.array(goals_log_likelihood)
 
 	def get_actions(self, task_id: str, obs: jnp.ndarray, logger: Logger = None) -> int:
 		return super().get_actions(self._model_id(), obs, logger)
@@ -385,7 +385,7 @@ def run_test_iteration_jax(start_leader_models: Dict, start_follower_models: Dic
 		return np.asarray(goal_obs_fn(state, prey_ids.index(prey_id)))[h_idx][None]
 
 	def leader_sample_obs(state, tasks: List[str]) -> List[np.ndarray]:
-		"""The leader's observation for each task, in the order of the followers' task list (TomAgent.sample_probability)."""
+		"""The leader's observation for each task, in the order of the followers' task list (TomAgent.sample_log_likelihood)."""
 		return [hunter_obs(state, prey_id, LEADER_ID) for prey_id in tasks]
 
 	# Setup agents and environment for the test

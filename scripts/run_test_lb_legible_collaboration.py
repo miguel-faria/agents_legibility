@@ -67,6 +67,8 @@ parser.add_argument('--paralell', action='store_true', help='Flag that denotes t
 parser.add_argument('--start-run', dest='start_run', type=int, default=0, help='Starting test run number')
 parser.add_argument('--obs-layout', dest='obs_layout', type=str, default='legacy', choices=['legacy', 'fixed'],
                     help='Observation layout the models were trained with (fixed reads the "_fixed-obs" model directories)')
+parser.add_argument('--food-layout', dest='food_layout', type=str, default='default',
+                    help='Food layout the models were trained with (food_layouts.yaml), --max-foods must be its number of locations')
 parser.add_argument('--version', dest='version', type=str, default=VERSION, choices=['v2', 'v3'],
                     help='Models to evaluate: v2 one model per food location, v3 the location-agnostic all_foods models')
 parser.add_argument('--jax', dest='use_jax', action='store_true', help='Evaluate the JAX-trained models (models/lb_coop_*_dqn_jax/)')
@@ -99,6 +101,7 @@ args += ((' --render' if render else '') + (' --paralell' if paralell else '') +
          (' --models-dir %s' % models_dir if models_dir != '' else '') + (' --data-dir %s' % data_dir if data_dir != '' else '') +
          (' --logs-dir %s' % logs_dir if logs_dir != '' else '') +
          (' --obs-layout %s' % input_args.obs_layout if input_args.obs_layout != 'legacy' else '') +
+         (' --food-layout %s' % shlex.quote(input_args.food_layout) if input_args.food_layout != 'default' else '') +
          (' --version %s' % input_args.version if input_args.version != 'v2' else '') + (' --jax' if input_args.use_jax or USE_JAX else '') +
          (' --oracle' if input_args.oracle or ORACLE else '') +
          (' --follower-model %s' % input_args.follower_model if input_args.follower_model != 'best' else ''))

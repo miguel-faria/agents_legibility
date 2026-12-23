@@ -483,6 +483,7 @@ def run_training(args: argparse.Namespace, task: MAPPOTask, dirs: Tuple[Path, Pa
 			if use_tracker:
 				wandb.log({tracker_panel + "-charts/performance/test_success_rate": results['success_rate'],
 				           tracker_panel + "-charts/performance/test_length": results['mean_length'],
+				           tracker_panel + "-charts/performance/test_average_goals": results['mean_objectives'],
 				           tracker_panel + "-charts/control/env_steps": int(runner.env_steps)})
 
 			logger.info('Recording seed %d results' % seed)

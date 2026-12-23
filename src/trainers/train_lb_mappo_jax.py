@@ -20,16 +20,17 @@ Training runs --total-steps environment steps (rounded up to whole updates of --
 updates per jitted call, logging between chunks. Each seed's models are then tested on N_TESTS episodes (greedy actions unless
 --test-sample) and kept as the best models when they beat the recorded success rate.
 
-Models: models/lb_coop[_mixed]_mappo[_informed|_blind|_legible]_jax[_fixed-obs]/<rows>x<cols>-field/<n>-agents/<n>-foods_<lvl>-food-level/
+Models: models/lb_coop[_mixed]_mappo[_informed|_blind|_legible]_jax[_fixed-obs][_foods-<layout>]/<rows>x<cols>-field/<n>-agents/<n>-foods_<lvl>-food-level/
 	<seed>/<timestamp>/ and best/, files mappo_{leader,follower,critic}.model (and mappo_leader_critic.model with --legible),
 	mappo_config.yaml and mappo.checkpoint.
-Performances: data/performances/lb_foraging/train_performances_mappo[_informed|_blind|_legible]_<n>a[_mixed][_fixed-obs]_jax.yaml,
+Performances: data/performances/lb_foraging/train_performances_mappo[_informed|_blind|_legible]_<n>a[_mixed][_fixed-obs][_foods-<layout>]_jax.yaml,
 	field -> <n>-food -> best test success rate.
 """
 
 import argparse
 
-from trainers.lb_jax_common import check_positive, parse_field, load_food_locs, obs_storage_dtype, make_envs, configure_jax
+from dl_envs.lb_foraging.food_layouts import DEFAULT_FOOD_LAYOUT, add_food_layout_argument, food_layout_suffix, load_food_locs
+from trainers.lb_jax_common import check_positive, parse_field, obs_storage_dtype, make_envs, configure_jax
 from trainers.lb_jax_mappo_common import SequentialObjectivesEnv
 # noinspection PyUnresolvedReferences
 from trainers.mappo_jax_training import (LEGIBLE, N_TESTS, VARIANT_SUFFIX, MAPPOTask, add_mappo_args, check_mappo_args, load_reference, run_training, setup_dirs,
@@ -53,18 +54,20 @@ def args_parser(argv=None):
 	parser.add_argument('--food-level', dest='food_level', type=int, required=True, help='Level of the food items')
 	parser.add_argument('--steps-episode', dest='max_steps', type=int, required=True, help='Maximum number of steps an episode can take')
 	parser.add_argument('--n-foods-spawn', dest='n_foods_spawn', type=int, required=True, help='Number of foods spawned in each episode')
+	add_food_layout_argument(parser)
 	parser.add_argument('--no-force-coop', dest='no_force_coop', action='store_true', help='Flag denoting that the agents do not need to pick all items in full cooperation')
 	return parser.parse_args(argv)
 
 
-def model_dir_name(force_coop: bool, goal_access: str, obs_layout: str) -> str:
+def model_dir_name(force_coop: bool, goal_access: str, obs_layout: str, food_layout: str = DEFAULT_FOOD_LAYOUT) -> str:
 	"""goal_access: one of GOAL_ACCESS, or LEGIBLE for the teams with a legible leader."""
-	return 'lb_coop%s_mappo%s_jax%s' % ('' if force_coop else '_mixed', VARIANT_SUFFIX[goal_access], '' if obs_layout == 'legacy' else '_fixed-obs')
+	return 'lb_coop%s_mappo%s_jax%s' % ('' if force_coop else '_mixed', VARIANT_SUFFIX[goal_access],
+	                                      ('' if obs_layout == 'legacy' else '_fixed-obs') + food_layout_suffix(food_layout))
 
 
-def perf_file_name(n_agents: int, force_coop: bool, goal_access: str, obs_layout: str) -> str:
+def perf_file_name(n_agents: int, force_coop: bool, goal_access: str, obs_layout: str, food_layout: str = DEFAULT_FOOD_LAYOUT) -> str:
 	return 'train_performances_mappo%s_%da%s%s_jax.yaml' % (VARIANT_SUFFIX[goal_access], n_agents, '' if force_coop else '_mixed',
-	                                                        '' if obs_layout == 'legacy' else '_fixed-obs')
+	                                                        ('' if obs_layout == 'legacy' else '_fixed-obs') + food_layout_suffix(food_layout))
 
 
 def main(argv=None):
@@ -91,7 +94,7 @@ def main(argv=None):
 	dirs = setup_dirs(args)
 	_, data_dir, models_dir = dirs
 	field_idx = '%dx%d' % field_size
-	food_locs = load_food_locs(data_dir, field_size)
+	food_locs = load_food_locs(data_dir, field_size, args.food_layout)
 	if len(food_locs) != n_foods:
 		print('The JAX environment needs one observation slot per food location: --n-food is %d but the %s layout has %d locations'
 		      % (n_foods, field_idx, len(food_locs)))
@@ -101,21 +104,23 @@ def main(argv=None):
 	config_path = Path('%s-field' % field_idx) / ('%d-agents' % n_agents) / ('%d-foods_%d-food-level' % (n_foods_spawn, food_level))
 	task = MAPPOTask(
 			title='LB Foraging', project='lb-foraging-mappo',
-			log_name='train_lb_coop_mappo%s_jax_%s-field_%d-agents_%d-foods_%d-food-level' % (VARIANT_SUFFIX[variant], field_idx, n_agents, n_foods_spawn, food_level),
+			log_name='train_lb_coop_mappo%s_jax_%s-field_%d-agents_%d-foods_%d-food-level%s' % (VARIANT_SUFFIX[variant], field_idx, n_agents, n_foods_spawn, food_level,
+			                                                                                               food_layout_suffix(args.food_layout)),
 			run_name='%smappo-%s-l%s-%df' % ('mixed-' if not force_coop else '', variant, field_idx, n_foods_spawn),
 			tracker_panel='l%s-%df' % (field_idx, n_foods_spawn),
 			seq_env=SequentialObjectivesEnv(env, n_objectives, args.goal_access), test_seq_env=SequentialObjectivesEnv(test_env, n_objectives, args.goal_access),
 			n_episode_goals=n_foods_spawn,
-			config_dir=lambda name: models_dir / model_dir_name(force_coop, name, obs_layout) / config_path,
-			perf_file=data_dir / 'performances' / 'lb_foraging' / perf_file_name(n_agents, force_coop, variant, obs_layout),
+			config_dir=lambda name: models_dir / model_dir_name(force_coop, name, obs_layout, args.food_layout) / config_path,
+			perf_file=data_dir / 'performances' / 'lb_foraging' / perf_file_name(n_agents, force_coop, variant, obs_layout, args.food_layout),
 			perf_keys=[field_idx, str(n_foods_spawn) + '-food'],
 			model_config={'field_size': list(field_size), 'n_agents': n_agents, 'n_foods': n_foods, 'n_foods_spawn': n_foods_spawn, 'food_level': food_level,
-			              'player_level': args.player_level, 'max_steps': args.max_steps, 'force_coop': force_coop, 'obs_layout': obs_layout},
+			              'player_level': args.player_level, 'max_steps': args.max_steps, 'force_coop': force_coop, 'obs_layout': obs_layout,
+			              'food_layout': args.food_layout},
 			reference_keys=('field_size', 'n_agents', 'food_level', 'player_level', 'force_coop', 'obs_layout'),
 			obs_dtype=obs_storage_dtype(field_size, food_level, args.player_level),
 			goal_name=lambda goal: '%dx%d' % tuple(food_locs[goal]), render=env.render_text, reset_arg=n_foods_spawn,
 			tracker_config={"field": field_idx, "agents": n_agents, "foods": n_foods, "foods_spawn": n_foods_spawn, "full_cooperation": force_coop,
-			                "obs_layout": obs_layout})
+			                "obs_layout": obs_layout, "food_layout": args.food_layout})
 	run_training(args, task, dirs)
 
 

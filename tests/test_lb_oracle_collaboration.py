@@ -174,7 +174,7 @@ class OracleRunTests(unittest.TestCase):
 	def run_oracle_iteration(self, seed: int):
 		# the models are reloaded after each capture: return the in-memory ones; the oracle must never compute goal likelihoods
 		with patch.object(lb_test, 'load_models', return_value=(self.models, self.models)), \
-				patch.object(TomAgent, 'sample_probability', side_effect=AssertionError('sample model queried')):
+				patch.object(TomAgent, 'sample_log_likelihood', side_effect=AssertionError('sample model queried')):
 			return lb_test.run_test_iteration(self.models, self.models, self.logger, 0, 2, 1, self.FIELD, len(self.FOOD_LOCS), 8, 40, 2, seed,
 			                                  self.FOOD_LOCS, False, False, 3, None, None, 0.9, 1, relu, [16], False, False, oracle=True)
 

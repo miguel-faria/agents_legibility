@@ -338,6 +338,12 @@ class LBForagingJax(object):
 				n_spawn=jnp.asarray(n_spawn if n_spawn is not None else int(np.asarray(food_active).sum()), dtype=jnp.int32),
 				timestep=jnp.asarray(timestep, dtype=jnp.int32))
 
+	def _spawn_blocked(self, food_active: jax.Array) -> jax.Array:
+		"""Cells (row-major order) where agents cannot spawn."""
+		rows, cols = self._field_size
+		food_cells = self._food_locs_jnp[:, 0] * cols + self._food_locs_jnp[:, 1]
+		return jnp.zeros(rows * cols, dtype=jnp.bool_).at[food_cells].max(food_active)
+
 	def reset(self, key: jax.Array, objective, n_spawn) -> Tuple[jax.Array, LBForagingState]:
 		"""
 		Spawn the target food plus (n_spawn - 1) other random foods from food_locs (all of them if n_spawn >= n_foods),
@@ -363,8 +369,7 @@ class LBForagingJax(object):
 
 		# Agents on distinct cells without food (uniform sampling without replacement via Gumbel top-k)
 		rows, cols = self._field_size
-		food_cells = self._food_locs_jnp[:, 0] * cols + self._food_locs_jnp[:, 1]
-		blocked = jnp.zeros(rows * cols, dtype=jnp.bool_).at[food_cells].max(food_active)
+		blocked = self._spawn_blocked(food_active)
 		gumbel = jax.random.gumbel(key_agent_pos, (rows * cols,))
 		_, cells = jax.lax.top_k(jnp.where(blocked, -jnp.inf, gumbel), n_agents)
 		agent_pos = jnp.stack([cells // cols, cells % cols], axis=-1).astype(jnp.int32)

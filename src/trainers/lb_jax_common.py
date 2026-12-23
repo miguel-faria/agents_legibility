@@ -33,7 +33,6 @@ from dl_envs.lb_foraging_jax import LBForagingJax
 from flax import struct
 from flax.training.train_state import TrainState
 from functools import partial
-from itertools import product
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -615,15 +614,6 @@ def parse_field(field_lengths: List[int]) -> Tuple[Tuple[int, int], int]:
 	if len(field_lengths) == 2:
 		return (field_lengths[0], field_lengths[1]), max(field_lengths[0], field_lengths[1])
 	raise ValueError('[ARGS ERROR] Field size must either be composed of only 1 or 2 arguments; %d were given. Exiting program' % len(field_lengths))
-
-
-def load_food_locs(data_dir: Path, field_size: Tuple[int, int]) -> List[Tuple[int, int]]:
-	with open(data_dir / 'configs' / 'layouts' / 'lb_foraging' / 'field_configs.yaml') as file:
-		config_params = yaml.safe_load(file)
-	dict_idx = '%dx%d' % field_size
-	if dict_idx in config_params['food_locs'].keys():
-		return [tuple(x) for x in config_params['food_locs'][dict_idx]]
-	return [tuple(x) for x in product(range(field_size[0]), range(field_size[1]))]
 
 
 def load_architecture(data_dir: Path, architecture: str) -> Optional[Tuple[int, List[int], List]]:

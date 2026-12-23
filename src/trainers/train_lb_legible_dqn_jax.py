@@ -7,9 +7,9 @@ to compute the legible reward and to control the non-legible agents, then tests 
 The training loop is the vectorised one of train_lb_single_dqn_v2_jax.py, the legible parts are in lb_jax_legible_common.py.
 
 CLI and model/checkpoint names (food_<r>x<c>_single_model, food_<r>x<c>_final_single_model.checkpoints) are the same as
-train_lb_legible_dqn_v2.py, but the models go to models/lb_coop[_mixed]_legible[_vdn]_dqn[_fixed-obs]_jax/ and the optimal models
-are read from models/lb_coop[_mixed]_single[_vdn]_dqn[_fixed-obs]_jax/, apart from the NumPy ones. The best
-success rates are recorded in a JAX-only performance file, train_legible[_vdn]_performances_<n>a[_mixed][_fixed-obs]_jax.yaml,
+train_lb_legible_dqn_v2.py, but the models go to models/lb_coop[_mixed]_legible[_vdn]_dqn[_fixed-obs][_foods-<layout>]_jax/ and the optimal models
+are read from models/lb_coop[_mixed]_single[_vdn]_dqn[_fixed-obs][_foods-<layout>]_jax/, apart from the NumPy ones. The best
+success rates are recorded in a JAX-only performance file, train_legible[_vdn]_performances_<n>a[_mixed][_fixed-obs][_foods-<layout>]_jax.yaml,
 separate from v2's.
 
 Differences to v2:

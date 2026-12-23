@@ -46,6 +46,7 @@ class CellEntity(IntEnum):
 	EMPTY = 0
 	FOOD = 1
 	AGENT = 2
+	WALL = 3	# only in LBForagingWalls
 
 
 class Food:

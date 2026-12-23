@@ -75,3 +75,4 @@ LIMITS = [2, 2]
 NO_FORCE_COOP = false
 # "legacy" (the encoding existing models use) or "fixed" (models stored with a "_fixed-obs" suffix)
 OBS_LAYOUT = "legacy"
+FOOD_LAYOUT = "default"        # a layout of data/configs/layouts/lb_foraging/food_layouts.yaml, N_FOODS must be its number of foods (optional)

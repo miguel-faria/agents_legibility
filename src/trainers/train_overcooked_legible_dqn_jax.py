@@ -214,6 +214,7 @@ def main():
 					success_rate, test_metrics = run_tests(logger, test_env, evaluate, greedy_evaluate,
 					                                       (agent_dqn.online_state.params, opt_params[goal].true), goal, TEST_RNG_SEED, N_TESTS, args.test_eps)
 					if use_tracker:
+						wandb.log({tracker_panel + "-charts/performance/test_average_steps": np.mean(length), tracker_panel + "-charts/control/iteration": trained_episodes})
 						wandb.log({tracker_panel + '-charts/performance/' + key: value for key, value in test_metrics.items()} |
 						          {tracker_panel + '-charts/control/iteration': trained_episodes})
 

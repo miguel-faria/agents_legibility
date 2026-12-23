@@ -11,12 +11,12 @@ if __package__:
 	from .run_train_lb_vdn_legible_dqn import (CONFIG_SCHEMA as NUMPY_SCHEMA, CHOICES as NUMPY_CHOICES, legible_args,
 	                                           legible_exploration)
 	from .run_train_lb_vdn_single_dqn import OBS_LAYOUTS, TRAINERS_DIR, common_args, trainer_command, main as launch
-	from .run_train_lb_vdn_single_dqn_jax import JAX_SCHEMA, check_config, jax_args, jax_env_schema
+	from .run_train_lb_vdn_single_dqn_jax import JAX_SCHEMA, OPTIONAL, check_config, jax_args, jax_env_schema
 else:
 	from lb_dqn_config import load_config as load_toml_config
 	from run_train_lb_vdn_legible_dqn import CONFIG_SCHEMA as NUMPY_SCHEMA, CHOICES as NUMPY_CHOICES, legible_args, legible_exploration
 	from run_train_lb_vdn_single_dqn import OBS_LAYOUTS, TRAINERS_DIR, common_args, trainer_command, main as launch
-	from run_train_lb_vdn_single_dqn_jax import JAX_SCHEMA, check_config, jax_args, jax_env_schema
+	from run_train_lb_vdn_single_dqn_jax import JAX_SCHEMA, OPTIONAL, check_config, jax_args, jax_env_schema
 
 
 TRAINERS = {'v2': 'train_lb_legible_dqn_jax.py', 'v3': 'train_lb_legible_dqn_v3_jax.py'}
@@ -30,7 +30,7 @@ CHOICES = dict(NUMPY_CHOICES, OBS_LAYOUT=OBS_LAYOUTS)
 
 
 def load_config(path):
-	config = check_config(load_toml_config(path, CONFIG_SCHEMA, dict(CHOICES, VERSION=tuple(TRAINERS)), allow_empty_seeds=True))
+	config = check_config(load_toml_config(path, CONFIG_SCHEMA, dict(CHOICES, VERSION=tuple(TRAINERS)), allow_empty_seeds=True, optional=OPTIONAL))
 	if config.N_PLAYERS != config.N_AGENTS:
 		raise ValueError('ENV.N_PLAYERS must be equal to DQN.N_AGENTS')
 	return config

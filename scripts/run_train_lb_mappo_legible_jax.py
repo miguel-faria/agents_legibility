@@ -7,16 +7,16 @@ scripts/env_configs/lb_mappo_legible_jax_{local,slurm}.toml.
 """
 if __package__:
 	from .mappo_config import check_mappo_config, load_legible_config, legibility_args
-	from .run_train_lb_mappo_jax import TRAINER, CONFIG_SCHEMA, CHOICES, mappo_args
+	from .run_train_lb_mappo_jax import TRAINER, CONFIG_SCHEMA, CHOICES, OPTIONAL, mappo_args
 	from .run_train_lb_vdn_single_dqn import TRAINERS_DIR, trainer_command, main as launch
 else:
 	from mappo_config import check_mappo_config, load_legible_config, legibility_args
-	from run_train_lb_mappo_jax import TRAINER, CONFIG_SCHEMA, CHOICES, mappo_args
+	from run_train_lb_mappo_jax import TRAINER, CONFIG_SCHEMA, CHOICES, OPTIONAL, mappo_args
 	from run_train_lb_vdn_single_dqn import TRAINERS_DIR, trainer_command, main as launch
 
 
 def load_config(path):
-	return load_legible_config(path, CONFIG_SCHEMA, CHOICES, check_mappo_config)
+	return load_legible_config(path, CONFIG_SCHEMA, CHOICES, check_mappo_config, OPTIONAL)
 
 
 def build_command(config, n_foods_spawn):

@@ -238,6 +238,56 @@ configurations keep working.
   results with a `_fixed-obs` suffix. The other LB evaluation scripts only support the legacy layout.
 - The layout has no effect on grid (CNN) observations; with `--cnn` it only changes the model and performance paths.
 
+#### Food layouts (`FOOD_LAYOUT`, `--food-layout`)
+
+`data/configs/layouts/lb_foraging/food_layouts.yaml` stores named sets of food locations by field size, as an alternative to the
+ones of `field_configs.yaml` (the layout `default`). Its header has the goal ambiguity of each layout.
+
+| Layout | Foods | Fields | Purpose |
+|---|---|---|---|
+| `default` | 8 | 5, 6, 7, 8, 10, 15, 20 | the locations of `field_configs.yaml` (every cell for any other field size) |
+| `shared_paths` | 8 | 8, 10, 15, 20 | foods that share paths: high ambiguity that a legible agent can still reduce |
+| `max_ambiguity` | 8 | 8, 10, 15, 20, 25, 50 | highest ambiguity found, most of it unavoidable |
+| `pool12`, `pool16` | 12, 16 | 8, 10, 15, 20, 25, 50 | pools larger than the number of foods spawned |
+
+- Supported by the JAX trainers (DQN v2 and v3, optimal and legible, and MAPPO): `FOOD_LAYOUT` in the `[ENV]` table of their launchers'
+  TOML files, or `--food-layout`. The NumPy trainers only use `default`.
+- 25x25 and 50x50 fields have no `default` locations: always set `FOOD_LAYOUT` for them.
+- `N_FOODS` (`--n-food`) must be the number of foods of the layout, not the number spawned: `N_FOODS = 12` and `LIMITS = [8, 8]` to
+  spawn 8 foods of `pool12`.
+- Models and performances get a `_foods-<name>` suffix (after `_fixed-obs`), so layouts never mix; the paths of `default` do not
+  change. Legible models are trained on the optimal (or reference) models of the same layout.
+- Evaluation: `--food-layout` in `run_test_lb_legible_collaboration.py` (with `--jax`) and `run_test_lb_mappo_collaboration.py`, or
+  `FOOD_LAYOUT` in the `[ENV]` table of the test TOML files, with `MAX_FOODS` the number of foods of the layout.
+- With a pool, the JAX trainers draw a new subset at every reset of every environment: the target plus a uniformly random choice of the
+  other foods. The v2 trainers keep the target of the model being trained (so one model per location of the pool); v3 and MAPPO also
+  draw a new target, uniformly over the pool. The legibility reward only compares the foods spawned in the current episode.
+
+#### Fields with walls (`LBForagingWalls`)
+
+`LBForagingWalls` (`src/dl_envs/lb_foraging/lb_foraging_walls.py`) is `FoodCOOPLBForaging` with walls, and `LBForagingWallsJax`
+(`src/dl_envs/lb_foraging_jax/`) its pure-JAX version, with the interface of `LBForagingJax`. A wall takes a full cell: an agent that
+moves into it stays in place, and nothing spawns on it. Loading, rewards and termination are unchanged. Only grid (CNN)
+observations are supported; walls are zeros in the occupancy layer, so the observation shape is the same as without walls.
+
+Both take `walls`, a list of `(row, col)` cells. Layouts are rejected if the walls isolate free cells (with all the foods in place) or
+leave a food with too few free sides to load it. `data/configs/layouts/lb_foraging/wall_layouts.yaml` stores ASCII layouts by field size
+and name (`#` wall, `F` food location, `.` free):
+
+```python
+walls, food_locs = load_wall_layout('data/configs/layouts/lb_foraging/wall_layouts.yaml', (10, 10), 'high_ambiguity')
+env = LBForagingWalls(2, 1, (10, 10), len(food_locs), 10, 400, True, 2, seed, food_locs, walls, use_encoding=True, agent_center=True)
+jax_env = LBForagingWallsJax(2, 1, (10, 10), food_locs, walls, 10, 400, True, 2)
+```
+
+The file has a pair of layouts per food configuration and field size (all but 8x8): `low_ambiguity` and `high_ambiguity` for the foods of
+`field_configs.yaml`, and `<food layout>_low_ambiguity` and `<food layout>_high_ambiguity` (e.g. `pool12_high_ambiguity`) for those of
+`food_layouts.yaml`. The two layouts of a pair have the same number of walls and nearly the same path length, and differ in how much of
+a shortest path to the target also leads to another food (figures at the top of the file). Use them only with their own foods, the ones
+`load_wall_layout` returns. The contrast is weak at 5x5 and 6x6, where the foods leave little room for walls.
+
+The trainers, launchers and evaluation scripts do not use walls yet.
+
 ### 1. Optimal agents
 
 ```bash
@@ -276,7 +326,8 @@ python scripts/run_train_lb_vdn_legible_dqn_jax.py --config scripts/env_configs/
 The JAX TOML files have the same tables as the NumPy ones, plus `[JAX]` (`N_ENVS`, `CHUNK_STEPS`, `GRAD_STEPS`, `EPS_STEPS`) and a
 required `OBS_LAYOUT` in `[ENV]`. They drop the settings the JAX trainers do not use (`MAX_CYCLES`, `CYCLE_EPS`,
 `CYCLE_TYPE`, `USE_RENDER`). Cluster examples: `lb_vdn_single_dqn_jax_slurm_s8.toml`, `lb_vdn_legible_dqn_jax_slurm.toml`.
-Per field size there are `lb_vdn_single_dqn_jax_s{8,10,15,20}.toml` and the matching `lb_vdn_legible_dqn_jax_s{8,10,15,20}.toml`.
+Per field size there are `lb_vdn_single_dqn_jax_s{8,10,15,20,25,50}.toml` and the matching `lb_vdn_legible_dqn_jax_s{8,10,15,20,25,50}.toml`.
+Those of 25 and 50 (also as cluster pairs, `..._jax_slurm_s{25,50}.toml`) use the `pool12` food layout (`N_FOODS = 12`).
 Each legible one copies the field, episode length, budget (`ITERATIONS`, `EPS_STEPS`, buffer, batch, warmup, seeds), epsilon schedule, `[JAX]`
 and network settings (`ARCHITECTURE`, `USE_CNN`, `USE_DUELING`, which must match the optimal models it loads) of its optimal
 counterpart and keeps the legible settings of `lb_vdn_legible_dqn_jax_local.toml`; `tests/test_lb_jax_launchers.py` checks
@@ -741,7 +792,7 @@ bash scripts/run_train_dqn_slurm_conda.sh --env {lb_foraging|pursuit|overcooked}
 |-----------|----------|-------------------------------|------------------------|
 | `--env lb_foraging --agent optimal` | `run_train_lb_vdn_single_dqn.py` | none: pass `lb_vdn_single_dqn_slurm_s{8,10,15,20}.toml` | `lb_vdn_single_dqn.toml` |
 | `--env lb_foraging --agent legible` | `run_train_lb_vdn_legible_dqn.py` | `lb_vdn_legible_dqn_slurm.toml` | `lb_vdn_legible_dqn_local.toml` |
-| `--env lb_foraging --agent optimal --jax` | `run_train_lb_vdn_single_dqn_jax.py` | none: pass `lb_vdn_single_dqn_jax_slurm_s8.toml` | `lb_vdn_single_dqn_jax.toml` |
+| `--env lb_foraging --agent optimal --jax` | `run_train_lb_vdn_single_dqn_jax.py` | none: pass `lb_vdn_single_dqn_jax_slurm_s{8,25,50}.toml` | `lb_vdn_single_dqn_jax.toml` |
 | `--env lb_foraging --agent legible --jax` | `run_train_lb_vdn_legible_dqn_jax.py` | `lb_vdn_legible_dqn_jax_slurm.toml` | `lb_vdn_legible_dqn_jax_local.toml` |
 | `--env lb_foraging --algo mappo --jax` | `run_train_lb_mappo_jax.py` | `lb_mappo_jax_slurm.toml` | `lb_mappo_jax_local.toml` |
 | `--env lb_foraging --agent legible --algo mappo --jax` | `run_train_lb_mappo_legible_jax.py` | `lb_mappo_legible_jax_slurm.toml` | `lb_mappo_legible_jax_local.toml` |

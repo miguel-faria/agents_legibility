@@ -285,6 +285,19 @@ class WrapperTests(unittest.TestCase):
 		self.assertEqual(command[command.index('--mode') + 1], '2')
 		self.assertEqual(command[command.index('--tests') + 1], '250')
 
+	def test_food_layout(self):
+		config = self.dir / 'pool.toml'
+		for toml, flags in ((DQN_TOML, ()), (MAPPO_TOML, ('--mappo',))):
+			text = toml.read_text(encoding='utf-8')
+			self.assertNotIn('--food-layout', self.launched(self.run_wrapper('laptop', '--toml', str(toml), *flags))[0])
+			config.write_text(text.replace('FOOD_LAYOUT = "default"', 'FOOD_LAYOUT = "pool12"').replace('MAX_FOODS = 8', 'MAX_FOODS = 12'), encoding='utf-8')
+			(command,) = self.launched(self.run_wrapper('laptop', '--toml', str(config), *flags))
+			self.assertEqual((command[command.index('--food-layout') + 1], command[command.index('--max-foods') + 1]), ('pool12', '12'))
+			self.assertEqual(self.run_wrapper('artemis', '--toml', str(config), *flags).returncode, 0)
+			self.assertTrue(list(self.dir.glob('sbatch_job_*_foods-pool12_1_0-*.sh')))
+			config.write_text(text.replace('FOOD_LAYOUT = "default"', 'FOOD_LAYOUT = "a; b"'), encoding='utf-8')
+			self.assertNotEqual(self.run_wrapper('laptop', '--toml', str(config), *flags).returncode, 0)
+
 	def test_mappo_tests(self):
 		result = self.run_wrapper('laptop', '--mappo', '--toml', str(MAPPO_TOML))
 		self.assertEqual(result.returncode, 0, result.stderr)

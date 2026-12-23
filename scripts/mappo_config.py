@@ -36,9 +36,12 @@ def mappo_schema(env_table: dict, mappo_table: dict = None) -> dict:
 	return {'MAPPO': {**MAPPO_TABLE, **(mappo_table or {})}, 'TRAIN': TRAIN_TABLE, 'JAX': JAX_TABLE, 'ENV': env_table}
 
 
-def load_toml_config(path, schema: dict, choices: dict) -> SimpleNamespace:
-	"""Configuration of a MAPPO launcher: lb_dqn_config.load_config with the optional curriculum settings."""
-	return load_config(path, schema, {**choices, **CURRICULUM_CHOICES}, optional={'TRAIN': CURRICULUM_KEYS})
+def load_toml_config(path, schema: dict, choices: dict, optional: dict = None) -> SimpleNamespace:
+	"""
+	Configuration of a MAPPO launcher: lb_dqn_config.load_config with the optional curriculum settings. optional: the environment's own
+	optional settings, as in load_config.
+	"""
+	return load_config(path, schema, {**choices, **CURRICULUM_CHOICES}, optional={'TRAIN': CURRICULUM_KEYS, **(optional or {})})
 
 
 def check_mappo_config(config: SimpleNamespace) -> SimpleNamespace:
@@ -61,9 +64,9 @@ def check_mappo_config(config: SimpleNamespace) -> SimpleNamespace:
 	return config
 
 
-def load_legible_config(path, schema: dict, choices: dict, check) -> SimpleNamespace:
+def load_legible_config(path, schema: dict, choices: dict, check, optional: dict = None) -> SimpleNamespace:
 	"""Configuration of a legible launcher: the baseline's schema, choices and check, plus the [LEGIBILITY] table."""
-	config = check(load_toml_config(path, dict(schema, LEGIBILITY=LEGIBILITY_TABLE), {**choices, **LEGIBILITY_CHOICES}))
+	config = check(load_toml_config(path, dict(schema, LEGIBILITY=LEGIBILITY_TABLE), {**choices, **LEGIBILITY_CHOICES}, optional))
 	if config.BETA <= 0 or config.TEMP <= 0:
 		raise ValueError('LEGIBILITY.BETA and LEGIBILITY.TEMP must be positive')
 	return config
