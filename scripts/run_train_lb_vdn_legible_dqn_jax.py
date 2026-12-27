@@ -36,8 +36,16 @@ def load_config(path):
 	return config
 
 
+def jax_legible_exploration(config, n_foods_spawn):
+	"""
+	Exploration schedule (type, decay) of legible_exploration, but with EPS_STEPS = 0 the configured linear schedule is also used with one
+	food spawned: the 0.175 log decay counted in episodes would end exploration after about a hundred of them.
+	"""
+	return legible_exploration(config, n_foods_spawn) if config.EPS_STEPS else (config.EPS_TYPE, config.EPS_DECAY)
+
+
 def build_command(config, n_foods_spawn):
-	args = legible_args(config) + common_args(config, n_foods_spawn, *legible_exploration(config, n_foods_spawn)) + jax_args(config)
+	args = legible_args(config) + common_args(config, n_foods_spawn, *jax_legible_exploration(config, n_foods_spawn)) + jax_args(config)
 	return trainer_command(TRAINERS_DIR / TRAINERS[config.VERSION], args, config)
 
 

@@ -487,7 +487,7 @@ def run_training(args: argparse.Namespace, task: MAPPOTask, dirs: Tuple[Path, Pa
 				           tracker_panel + "-charts/control/env_steps": int(runner.env_steps)})
 
 			logger.info('Recording seed %d results' % seed)
-			if record_seed_result(task.perf_file, task.perf_keys, seed, start_time, tests_passed / N_TESTS):
+			if record_seed_result(task.perf_file, task.perf_keys, seed, start_time, tests_passed / N_TESTS, results['mean_length']):
 				logger.info('Updating best model')
 				save_models(params, model_path.absolute() / 'best', dict(model_config, seed=seed), logger)
 				save_checkpoint(runner, model_path.absolute() / 'best')

@@ -255,7 +255,7 @@ class TestEntryPoint(unittest.TestCase):
 			tmp = Path(tmp)
 			(tmp / 'data' / 'configs').mkdir(parents=True)
 			(tmp / 'data' / 'configs' / 'q_network_architectures.yaml').write_text((REPO / 'data' / 'configs' / 'q_network_architectures.yaml').read_text())
-			for extra in (['--vdn', '--cnn', '--shaped-reward-final', '0', '--shaped-reward-steps', '100', '--test-eps', '0.05'], ['--all-recipes']):
+			for extra in (['--vdn', '--cnn', '--shaped-reward-final', '0', '--shaped-reward-steps', '100', '--test-eps', '0.05', '--tensorboard'], ['--all-recipes']):
 				result = self.run_trainer(tmp, extra)
 				self.assertEqual(result.returncode, 0, result.stderr[-3000:])
 			runs = list((tmp / 'models').glob('overcooked_single_vdn_dqn_jax/%s/2-agents/1/*/recipe-*_single_model.model' % LAYOUT))

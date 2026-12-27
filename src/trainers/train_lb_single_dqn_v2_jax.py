@@ -430,7 +430,7 @@ def main():
 						wandb.log({tracker_panel + "-charts/performance/test_success_rate": tests_passed / N_TESTS, tracker_panel + "-charts/control/iteration": trained_episodes})
 
 					logger.info('Recording seed %d results for location %dx%d' % (seed, loc[0], loc[1]))
-					if record_seed_result(perf_file, [field_idx, food_idx, '%s, %s' % (loc[0], loc[1])], seed, start_time, tests_passed / N_TESTS):
+					if record_seed_result(perf_file, [field_idx, food_idx, '%s, %s' % (loc[0], loc[1])], seed, start_time, tests_passed / N_TESTS, np.mean(length)):
 						logger.info('Updating best model for current loc')
 						Path.mkdir(model_path.absolute() / 'best', parents=True, exist_ok=True)
 						save_model(agent_dqn, 'food_%dx%d' % (loc[0], loc[1]), model_path.absolute() / 'best', logger)

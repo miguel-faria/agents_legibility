@@ -15,6 +15,7 @@ import wandb
 from dl_algos.single_model_mappo import SingleModelMAPPO
 from dl_envs.lb_foraging.lb_foraging_coop import FoodCOOPLBForaging
 from dl_envs.lb_foraging.lb_foraging import Action
+from dl_utilities.performance_records import best_entry, is_new_best, recorded_rate
 from pathlib import Path
 from itertools import product
 from typing import Dict, Tuple, Optional
@@ -133,7 +134,8 @@ def train_lb_ppo(env: FoodCOOPLBForaging, ppo_model: SingleModelMAPPO, num_itera
 
 
 def test_lb_ppo(env: FoodCOOPLBForaging, ppo_model: SingleModelMAPPO, loc: Tuple[int, int], n_foods_spawn: int, n_foods: int, food_locs: list, player_level: int,
-				cnn_shape: Tuple, logger: logging.Logger, greedy: bool = True) -> float:
+				cnn_shape: Tuple, logger: logging.Logger, greedy: bool = True) -> Tuple[float, float]:
+	"""Success rate and average number of steps, timed out tests included, of the model."""
 	tests_passed = 0
 	env.seed(TEST_RNG_SEED)
 	np.random.seed(TEST_RNG_SEED)
@@ -177,7 +179,7 @@ def test_lb_ppo(env: FoodCOOPLBForaging, ppo_model: SingleModelMAPPO, loc: Tuple
 
 	logger.info('Passed %d tests out of %d for location %dx%d' % (tests_passed, N_TESTS, loc[0], loc[1]))
 	logger.info('Average number of steps per test: %d' % np.mean(avg_nr_epochs))
-	return tests_passed / N_TESTS
+	return tests_passed / N_TESTS, float(np.mean(avg_nr_epochs))
 
 
 def args_parser() -> argparse.Namespace:
@@ -329,7 +331,7 @@ def main():
 		else:
 			food_locs = [tuple(x) for x in product(range(field_size[0]), range(field_size[1]))]
 	performance_data, train_acc = load_performances(performance_file, field_idx, str(n_foods_spawn) + '-food', food_locs)
-	locs_train = [loc for loc in food_locs if train_acc['%s, %s' % (loc[0], loc[1])] < train_thresh]
+	locs_train = [loc for loc in food_locs if recorded_rate(train_acc['%s, %s' % (loc[0], loc[1])]) < train_thresh]
 
 	with open(data_dir / 'configs' / 'q_network_architectures.yaml') as architecture_file:
 		arch_data = yaml.safe_load(architecture_file)
@@ -428,14 +430,14 @@ def main():
 				logger.info('Testing for location: %dx%d' % (loc[0], loc[1]))
 				env = FoodCOOPLBForaging(n_agents, player_level, field_size, n_foods, sight, max_steps, force_coop, food_level, TEST_RNG_SEED, food_locs,
 				                         use_encoding=True, agent_center=True, grid_observation=use_cnn)
-				performance = test_lb_ppo(env, ppo_model, loc, n_foods_spawn, n_foods, food_locs, player_level, cnn_shape, logger, not args.stochastic_test)
+				performance, avg_steps = test_lb_ppo(env, ppo_model, loc, n_foods_spawn, n_foods, food_locs, player_level, cnn_shape, logger, not args.stochastic_test)
 				env.close()
-				if performance > train_acc['%s, %s' % (loc[0], loc[1])]:
+				if is_new_best(train_acc['%s, %s' % (loc[0], loc[1])], performance, avg_steps):
 					logger.info('Updating best model for current loc')
 					Path.mkdir(model_path.parent.absolute() / 'best', parents=True, exist_ok=True)
 					ppo_model.save_model(('food_%dx%d' % (loc[0], loc[1])), model_path.parent.absolute() / 'best', logger)
 					ppo_model.save_checkpoint(('food_%dx%d' % (loc[0], loc[1])), model_path.parent.absolute() / 'best', logger)
-					train_acc['%s, %s' % (loc[0], loc[1])] = performance
+					train_acc['%s, %s' % (loc[0], loc[1])] = best_entry(performance, avg_steps)
 
 				logger.info('Updating best training performances record with %dx%d results' % (loc[0], loc[1]))
 				save_performances(performance_file, performance_data)

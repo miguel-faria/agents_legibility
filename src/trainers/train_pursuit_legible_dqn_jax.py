@@ -235,7 +235,7 @@ def main():
 				wandb.log({tracker_panel + "-charts/performance/test_success_rate": tests_passed / N_TESTS, tracker_panel + "-charts/control/iteration": trained_episodes})
 
 			logger.info('Recording seed %d results' % seed)
-			if record_seed_result(perf_file, perf_keys, seed, start_time, tests_passed / N_TESTS):
+			if record_seed_result(perf_file, perf_keys, seed, start_time, tests_passed / N_TESTS, np.mean(length)):
 				logger.info('Updating best model')
 				Path.mkdir(model_root.absolute() / 'best', parents=True, exist_ok=True)
 				save_model(agent_dqn, name, model_root.absolute() / 'best', logger)

@@ -107,15 +107,18 @@ model, a number of preys, an Overcooked recipe, a MAPPO variant) holds one recor
       best: 0.97                # success rate of the model in best/
       best_seed: 1234
       best_run: 20261221-101500 # its model directory is <seed>/<best_run>/
+      best_steps: 23.4          # average steps per test of that run, timed out tests included
       seeds:                    # best success rate of any run of each seed
         20240729: 0.95
         1234: 0.97
 ```
 
 A configuration is trained only for the seeds of `--seeds` that have no record yet or whose recorded rate is below
-`--train-performance`; the others are skipped. A run's model is copied into `best/` when it beats `best`. Each result is
+`--train-performance`; the others are skipped. A run's model is copied into `best/` when its
+success rate is higher than `best`, or equal with fewer average steps than `best_steps` (never with a rate of 0). Each result is
 written with a locked update of its own record (`dl_utilities/performance_records.py`), so jobs training other seeds or
-configurations of the same file keep theirs. The NumPy trainers still record a single success rate per configuration.
+configurations of the same file keep theirs. The NumPy trainers follow the same rule for `best/`, with
+a single `{best, best_steps}` entry per configuration; entries that are plain success rates (older files) are still read.
 
 ### What to launch
 
@@ -352,7 +355,7 @@ tests run in parallel. Extra options: `--n-envs`, `--chunk-steps`, `--grad-steps
 - With `--n-envs > 1`, `--train-freq` and `--target-freq` count vectorised steps and `--warmup-steps` counts transitions.
 - Training stops after exactly `--iterations` episodes: the rest of the last chunk is skipped, and when several environments
   end an episode in the step that reaches the total, only the first ones (in environment order) count.
-- With `--eps-steps N` (`EPS_STEPS`, required by the JAX launchers) epsilon follows the number of environment steps, so
+- With `--eps-steps N` (`EPS_STEPS` in the TOML files) epsilon follows the number of environment steps, so
   exploration does not collapse when episodes get shorter. `N` sets the horizon for every type: epsilon reaches
   `--final-eps` after `eps-decay × N` steps (`--eps-decay` is the fraction of `N` over which it decays, for `log` and
   `exp` too) and stays there. Over that horizon `linear` is a straight line (v2's linear schedule with `N` steps in place
@@ -360,6 +363,10 @@ tests run in parallel. Extra options: `--n-envs`, `--chunk-steps`, `--grad-steps
   set so they reach `--final-eps` at the horizon. Training still stops on episodes, and a warning is logged if epsilon is
   still above `--final-eps` then (lower `EPS_STEPS`). Without `--eps-steps` epsilon follows completed episodes as in v2,
   with v2's meaning of `--eps-decay` (`epoch` always uses v2's formula on env steps). The JAX configs use `linear`.
+- `EPS_STEPS = 0` in the TOML makes the launchers leave `--eps-steps` out: epsilon then reaches `FINAL_EPS` after
+  `EPS_DECAY × ITERATIONS` completed episodes for every number of foods, however long the episodes are. It needs
+  `EPS_TYPE = "linear"` (per episode, `log` and `exp` would end exploration after a few episodes), and the legible launcher
+  then uses that schedule with one food spawned too, instead of its usual `log` one with 0.175 decay.
 - Logging happens once per chunk (`train_lb_single_dqn_v2_jax.py` accepts `--render` and `--epoch-logging`
   for compatibility with v2 and ignores them). In wandb, `control/iteration` (the x-axis of all charts, test success
   rate included) is the total of completed episodes so far and `control/episodes_in_chunk` the episodes finished in the

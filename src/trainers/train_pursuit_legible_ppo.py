@@ -14,8 +14,9 @@ import gc
 
 from dl_algos.single_model_mappo import LegibleSingleMAPPO
 from dl_envs.pursuit.pursuit_env import TargetPursuitEnv, Action
+from dl_utilities.performance_records import best_entry, is_new_best, recorded_rate
 from pathlib import Path
-from typing import Dict, Tuple, Optional
+from typing import Dict, Tuple, Optional, Union
 from datetime import datetime
 from wandb.wandb_run import Run
 from gymnasium.spaces import MultiBinary
@@ -28,17 +29,17 @@ PREY_TYPES = {'idle': 0, 'greedy': 1, 'random': 2}
 OPTIMAL_KEY = 'prey'
 
 
-def load_performance(performance_file: Path, field_idx: str, hunter_idx: str, prey_idx: str) -> Tuple[Dict, float]:
+def load_performance(performance_file: Path, field_idx: str, hunter_idx: str, prey_idx: str) -> Tuple[Dict, Union[float, Dict]]:
 	"""Read the PPO performance record, creating the file and the missing entry with 0.0."""
 	data = {}
 	if performance_file.exists():
 		with open(performance_file, mode='r', encoding='utf-8') as train_file:
 			data = yaml.safe_load(train_file) or {}
-	return data, float(data.setdefault(field_idx, {}).setdefault(hunter_idx, {}).setdefault(prey_idx, 0.0))
+	return data, data.setdefault(field_idx, {}).setdefault(hunter_idx, {}).setdefault(prey_idx, 0.0)
 
 
-def save_performance(performance_file: Path, data: Dict, field_idx: str, hunter_idx: str, prey_idx: str, train_acc: float) -> None:
-	data.setdefault(field_idx, {}).setdefault(hunter_idx, {})[prey_idx] = float(train_acc)
+def save_performance(performance_file: Path, data: Dict, field_idx: str, hunter_idx: str, prey_idx: str, train_acc: Union[float, Dict]) -> None:
+	data.setdefault(field_idx, {}).setdefault(hunter_idx, {})[prey_idx] = train_acc
 	sorted_keys = [str(t[0]) + 'x' + str(t[1]) for t in sorted([tuple([int(x) for x in key.split('x')]) for key in data.keys()])]
 	performance_file.parent.mkdir(parents=True, exist_ok=True)
 	with open(performance_file, mode='w', encoding='utf-8') as train_file:
@@ -187,7 +188,8 @@ def train_pursuit_legible_ppo(ppo_model: LegibleSingleMAPPO, env: TargetPursuitE
 
 
 def test_pursuit_legible_ppo(ppo_model: LegibleSingleMAPPO, env: TargetPursuitEnv, prey_ids: list, cnn_shape: Tuple, logger: logging.Logger,
-							 greedy: bool = True) -> float:
+							 greedy: bool = True) -> Tuple[float, float]:
+	"""Success rate and average number of steps, timed out tests included, of the model."""
 	env.seed(TEST_RNG_SEED)
 	np.random.seed(TEST_RNG_SEED)
 	random.seed(TEST_RNG_SEED)
@@ -233,7 +235,7 @@ def test_pursuit_legible_ppo(ppo_model: LegibleSingleMAPPO, env: TargetPursuitEn
 
 	logger.info('Passed %d tests out of %d' % (tests_passed, N_TESTS))
 	logger.info('Average number of steps per test: %d' % np.mean(avg_nr_epochs))
-	return tests_passed / N_TESTS
+	return tests_passed / N_TESTS, float(np.mean(avg_nr_epochs))
 
 
 def args_parser() -> argparse.Namespace:
@@ -447,7 +449,7 @@ def main():
 	#####################
 	## Training Models ##
 	#####################
-	if train_acc < train_thresh:
+	if recorded_rate(train_acc) < train_thresh:
 		wandb_run = None
 		try:
 			if use_tracker:
@@ -521,14 +523,14 @@ def main():
 			####################
 			env = TargetPursuitEnv(hunters, preys, field_size, sight, prey_ids[0], require_catch, max_steps, use_layer_obs=True, agent_centered=True,
 			                       catch_reward=args.catch_reward)
-			performance = test_pursuit_legible_ppo(ppo_model, env, prey_ids, cnn_shape, logger, not args.stochastic_test)
+			performance, avg_steps = test_pursuit_legible_ppo(ppo_model, env, prey_ids, cnn_shape, logger, not args.stochastic_test)
 			env.close()
-			if performance > train_acc:
+			if is_new_best(train_acc, performance, avg_steps):
 				logger.info('Updating best model')
 				Path.mkdir(model_path.parent.absolute() / 'best', parents=True, exist_ok=True)
 				ppo_model.save_model('%d-preys' % n_preys, model_path.parent.absolute() / 'best', logger)
 				ppo_model.save_checkpoint('%d-preys' % n_preys, model_path.parent.absolute() / 'best', logger)
-				train_acc = performance
+				train_acc = best_entry(performance, avg_steps)
 			gc.collect()
 			save_performance(performance_file, performance_data, field_idx, hunter_idx, prey_idx, train_acc)
 

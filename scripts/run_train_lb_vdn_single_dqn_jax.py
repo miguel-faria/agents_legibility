@@ -41,8 +41,13 @@ OPTIONAL = {'ENV': {'FOOD_LAYOUT': (str, 'default')}}
 
 def check_config(config):
 	"""Checks shared by the optimal and legible LB JAX launchers."""
-	if min(config.N_ENVS, config.CHUNK_STEPS, config.GRAD_STEPS, config.EPS_STEPS) < 1:
-		raise ValueError('JAX.N_ENVS, JAX.CHUNK_STEPS, JAX.GRAD_STEPS and JAX.EPS_STEPS must be positive')
+	if min(config.N_ENVS, config.CHUNK_STEPS, config.GRAD_STEPS) < 1:
+		raise ValueError('JAX.N_ENVS, JAX.CHUNK_STEPS and JAX.GRAD_STEPS must be positive')
+	if config.EPS_STEPS < 0:
+		raise ValueError('JAX.EPS_STEPS must be positive, or 0 for epsilon to follow the completed episodes')
+	if config.EPS_STEPS == 0 and config.EPS_TYPE != 'linear':
+		# per episode, EPS_DECAY is a rate for log and exp, which would end exploration after a few episodes
+		raise ValueError('JAX.EPS_STEPS = 0 (epsilon follows the completed episodes) needs TRAIN.EPS_TYPE = "linear"')
 	if config.EPS_DECAY <= 0:
 		raise ValueError('TRAIN.EPS_DECAY must be positive')
 	return config
@@ -58,8 +63,9 @@ def food_layout_args(config):
 
 def jax_args(config):
 	"""Flags of the JAX trainers only (optimal and legible)."""
-	return (" --n-envs %d --chunk-steps %d --grad-steps %d --eps-steps %d --obs-layout %s"
-			% (config.N_ENVS, config.CHUNK_STEPS, config.GRAD_STEPS, config.EPS_STEPS, config.OBS_LAYOUT) + food_layout_args(config))
+	return (" --n-envs %d --chunk-steps %d --grad-steps %d" % (config.N_ENVS, config.CHUNK_STEPS, config.GRAD_STEPS) +
+			(" --eps-steps %d" % config.EPS_STEPS if config.EPS_STEPS else "") +	# without it, epsilon follows the completed episodes
+			" --obs-layout %s" % config.OBS_LAYOUT + food_layout_args(config))
 
 
 def build_command(config, n_foods_spawn):

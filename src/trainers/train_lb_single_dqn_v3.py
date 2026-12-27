@@ -17,7 +17,7 @@ from dl_algos.dqn import DQNetwork, EPS_TYPE
 from dl_algos.single_model_madqn import SingleModelMADQN
 from dl_envs.lb_foraging.lb_foraging_coop import FoodCOOPLBForaging
 from dl_envs.lb_foraging.lb_foraging import Action
-from dl_utilities.performance_records import read_performance, update_performance
+from dl_utilities.performance_records import best_entry, is_new_best, read_performance, recorded_rate, update_performance
 from pathlib import Path
 from itertools import product
 from typing import List, Tuple, Optional
@@ -430,7 +430,7 @@ def main():
 	####################
 	## Training Model ##
 	####################
-	if train_acc < train_thresh:
+	if recorded_rate(train_acc) < train_thresh:
 		try:
 			for seed in seeds:
 				logger.info('Starting training for seed: %d' % seed)
@@ -610,12 +610,12 @@ def main():
 				logger.info('Passed %d tests out of %d' % (tests_passed, N_TESTS))
 				logger.info('Average number of steps per test: %d' % np.mean(avg_nr_epochs))
 				
-				if (tests_passed / N_TESTS) > train_acc:
+				if is_new_best(train_acc, tests_passed / N_TESTS, np.mean(avg_nr_epochs)):
 					logger.info('Updating best model for current loc')
 					Path.mkdir(model_path.absolute() / 'best', parents=True, exist_ok=True)
 					agent_madqn.save_model('all_foods', model_path.absolute() / 'best', logger)
 					agent_madqn.save_checkpoint('all_foods', model_path.absolute() / 'best', logger)
-					train_acc = tests_passed / N_TESTS
+					train_acc = best_entry(tests_passed / N_TESTS, np.mean(avg_nr_epochs))
 				
 				agent_madqn = None
 				del env

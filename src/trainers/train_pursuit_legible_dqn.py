@@ -14,7 +14,7 @@ import traceback
 
 from dl_algos.single_model_madqn import LegibleSingleMADQN
 from dl_algos.dqn import DQNetwork, EPS_TYPE
-from dl_utilities.performance_records import read_performance, update_performance
+from dl_utilities.performance_records import best_entry, is_new_best, read_performance, recorded_rate, update_performance
 from dl_envs.pursuit.pursuit_env import TargetPursuitEnv, Action
 from dl_envs.pursuit.agents.agent import Agent, AgentType
 from pathlib import Path
@@ -482,7 +482,7 @@ def main():
 	#####################
 	## Training Models ##
 	#####################
-	if train_acc <= train_thresh:
+	if recorded_rate(train_acc) <= train_thresh:
 		try:
 			wandb_run = wandb.init(project='pursuit-legible',
 								   entity='miguel-faria',
@@ -668,12 +668,12 @@ def main():
 			logger.info('Passed %d tests out of %d' % (tests_passed, N_TESTS))
 			logger.info('Average number of steps per test: %d' % np.mean(avg_nr_epochs))
 			
-			if (tests_passed / N_TESTS) > train_acc:
+			if is_new_best(train_acc, tests_passed / N_TESTS, np.mean(avg_nr_epochs)):
 				logger.info('Updating best model for current loc')
 				Path.mkdir(model_path.parent.absolute() / 'best', parents=True, exist_ok=True)
 				agent_madqn.save_model('%d-preys' % n_preys, model_path.parent.absolute() / 'best', logger)
 				agent_madqn.save_checkpoint('%d-preys' % n_preys, model_path.parent.absolute() / 'best', logger)
-				train_acc = tests_passed / N_TESTS
+				train_acc = best_entry(tests_passed / N_TESTS, np.mean(avg_nr_epochs))
 
 			wandb_run.finish()
 			update_performance(perf_file, [field_idx, hunter_idx, prey_idx], train_acc)

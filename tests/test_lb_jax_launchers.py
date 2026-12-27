@@ -10,6 +10,7 @@ from dl_envs.lb_foraging.food_layouts import load_food_locs
 from scripts import run_train_lb_vdn_single_dqn_jax as single_launcher
 from scripts import run_train_lb_vdn_legible_dqn_jax as legible_launcher
 from scripts import run_train_lb_vdn_single_dqn as numpy_launcher  # holds the run loop
+from trainers.lb_jax_common import make_eps_fn
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -128,13 +129,35 @@ class JaxLauncherTests(unittest.TestCase):
 		self.assertEqual(command[command.index('--seeds') + 1:], ['1', '2'])
 		self.assertEqual(option(command, '--train-performance'), '0.000000')
 
+	def test_epsilon_follows_episodes_without_eps_steps(self):
+		episodes = ('EPS_STEPS =', 'EPS_STEPS = 0 #')
+		for launcher, source in ((single_launcher, SINGLE_CONFIG), (legible_launcher, LEGIBLE_SLURM_CONFIG)):
+			path = self.custom(source, episodes)
+			commands = run_launcher(launcher, path)
+			self.assertEqual(len(commands), 8)
+			for command in commands:
+				# every number of foods, also the single one of the legible launcher, uses the configured linear schedule
+				with self.subTest(launcher=launcher.__name__, n_foods_spawn=option(command, '--n-foods-spawn')):
+					self.assertNotIn('--eps-steps', command)
+					self.assertEqual((option(command, '--eps-type'), option(command, '--eps-decay')), ('linear', '0.750000'))
+			for eps_type in ('log', 'exp', 'epoch'):
+				with self.subTest(launcher=launcher.__name__, eps_type=eps_type):
+					self.assert_fails(launcher, self.custom(source, episodes, ('EPS_TYPE = "linear"', 'EPS_TYPE = "%s"' % eps_type)))
+
+	def test_episode_schedule_of_the_trainers(self):
+		# without eps_steps, linear reaches final_eps after decay * n_iterations episodes, whatever the number of environment steps
+		eps_fn = make_eps_fn('linear', 1.0, 0.05, 0.75, 5000, 400)
+		for env_steps in (0, 10 ** 6):
+			for episodes, eps in ((0, 1.0), (1250, 0.68333), (2500, 0.36667), (3750, 0.05), (5000, 0.05)):
+				self.assertAlmostEqual(float(eps_fn(episodes, env_steps)), eps, places=4)
+
 	def test_invalid_configs_fail_before_launch(self):
 		for launcher, source, replacements in (
 			(single_launcher, SINGLE_CONFIG, (('VERSION = "v2"', 'VERSION = "jax"'), ('VERSION = "v2"', 'VERSION = "v1"'),
 			                                  ('OBS_LAYOUT = "legacy"', 'OBS_LAYOUT = "other"'), ('OBS_LAYOUT = "legacy"', ''),
 			                                  ('N_ENVS = 16', 'N_ENVS = 0'), ('GRAD_STEPS = 1', ''), ('[JAX]', '[OTHER]'),
 			                                  ('[TRAIN]', '[TRAIN]\nMAX_CYCLES = 100'), ('EPS_STEPS =', 'OTHER_STEPS ='),
-			                                  ('EPS_STEPS =', 'EPS_STEPS = 0 #'))),
+			                                  ('EPS_STEPS =', 'EPS_STEPS = -1 #'))),
 			(legible_launcher, LEGIBLE_CONFIG, (('VERSION = "v2"', 'VERSION = "v1"'), ('CHUNK_STEPS =', 'CHUNK_STEPS = 0 #'),
 			                                    ('N_PLAYERS = 2', 'N_PLAYERS = 3'), ('LEG_REWARD = "info"', 'LEG_REWARD = "x"'),
 			                                    ('OBS_LAYOUT = "legacy"', ''), ('EPS_STEPS =', 'OTHER_STEPS ='), ('EPS_DECAY =', 'EPS_DECAY = 0 #'))),

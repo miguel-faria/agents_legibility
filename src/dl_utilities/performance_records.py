@@ -110,6 +110,41 @@ def update_performance(perf_file: Union[str, Path], keys: Sequence[str], value: 
     _modify_performance(perf_file, keys, lambda _: value)
 
 
+#####################
+## Best model rule ##
+#####################
+# Entries of the NumPy trainers: {best: <success rate of the model in best/>, best_steps: <its average number of steps per test>}.
+# Plain numbers (success rate only, written before best_steps existed) and per-seed records are also read.
+UNKNOWN_STEPS = 5000.0      # best_steps of entries without it, above the step limits in use so that an equal success rate replaces them
+
+
+def recorded_rate(entry: Any) -> float:
+    """Success rate of an entry: a plain number, a record with 'best', or None (nothing recorded, 0.0)."""
+    if isinstance(entry, dict):
+        entry = entry.get('best')
+    return float(entry or 0.0)
+
+
+def recorded_steps(entry: Any) -> float:
+    """Average number of steps of an entry, UNKNOWN_STEPS if it has none."""
+    steps = entry.get('best_steps') if isinstance(entry, dict) else None
+    return UNKNOWN_STEPS if steps is None else float(steps)
+
+
+def is_new_best(entry: Any, rate: float, steps: float) -> bool:
+    """
+    Whether a model with this test success rate and average number of steps (timed out tests included) replaces the recorded best: a higher
+    success rate, or the same one in fewer steps. A model without successes never does.
+    """
+    best_rate = recorded_rate(entry)
+    return rate > 0 and (rate > best_rate or (rate == best_rate and steps < recorded_steps(entry)))
+
+
+def best_entry(rate: float, steps: float) -> dict:
+    """Entry of a new best model."""
+    return {'best': float(rate), 'best_steps': float(steps)}
+
+
 #######################
 ## Per-seed records  ##
 #######################
@@ -119,9 +154,10 @@ def update_performance(perf_file: Union[str, Path], keys: Sequence[str], value: 
 #     best_seed: <seed that trained it>
 #     best_run: <timestamp of its run, the <seed>/<best_run>/ model directory>
 #     seeds: {<seed>: <best success rate of any run of that seed>, ...}
+#     best_steps: <average number of steps of the best run>
 
 def empty_seed_record() -> dict:
-    return {'best': 0.0, 'best_seed': None, 'best_run': None, 'seeds': {}}
+    return {'best': 0.0, 'best_seed': None, 'best_run': None, 'best_steps': UNKNOWN_STEPS, 'seeds': {}}
 
 
 def _as_seed_record(value: Any) -> dict:
@@ -131,6 +167,7 @@ def _as_seed_record(value: Any) -> dict:
         record.update(value)
         record['seeds'] = {int(seed): float(rate) for seed, rate in (value.get('seeds') or {}).items()}
         record['best'] = float(record['best'])
+        record['best_steps'] = recorded_steps(value)
     return record
 
 
@@ -160,17 +197,20 @@ def seeds_to_train(record: dict, seeds: Sequence[int], threshold: float) -> list
     return [seed for seed in seeds if not seed_trained(record, seed, threshold)]
 
 
-def record_seed_result(perf_file: Union[str, Path], keys: Sequence[str], seed: int, run: str, rate: float) -> bool:
+
+def record_seed_result(perf_file: Union[str, Path], keys: Sequence[str], seed: int, run: str, rate: float, steps: float) -> bool:
     """
     Record the test success rate of one run in the per-seed record under the nested keys, in a single locked update so that jobs
     training other seeds or configurations of the same file keep their results: the seed keeps its best rate, and the record's
-    best/best_seed/best_run move to this run when it beats the recorded best.
+    best/best_seed/best_run/best_steps move to this run when it beats the recorded best: a higher success rate, or the same one in fewer
+    steps on average. A run without successes is never the best.
 
     :param perf_file:   path to the performance YAML file
     :param keys:        nested keys of the record, outermost first
     :param seed:        seed of the run
     :param run:         timestamp of the run (its model directory is <seed>/<run>/)
     :param rate:        test success rate of the run
+    :param steps:       average number of steps of the tests of the run, timed out ones included
     :return:            True if the run is the new best, so its model goes to best/
     """
     new_best = [False]
@@ -178,8 +218,8 @@ def record_seed_result(perf_file: Union[str, Path], keys: Sequence[str], seed: i
     def update(value: Any) -> dict:
         record = _as_seed_record(value)
         record['seeds'][int(seed)] = max(float(rate), seed_performance(record, seed))
-        if float(rate) > record['best']:
-            record.update(best=float(rate), best_seed=int(seed), best_run=str(run))
+        if is_new_best(record, rate, steps):
+            record.update(best=float(rate), best_seed=int(seed), best_run=str(run), best_steps=float(steps))
             new_best[0] = True
         return record
 

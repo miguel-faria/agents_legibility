@@ -185,12 +185,11 @@ def main():
 					success_rate, test_metrics = run_tests(logger, test_env, evaluate, greedy_evaluate, agent_dqn.online_state.params, goal, TEST_RNG_SEED,
 					                                       N_TESTS, args.test_eps)
 					if use_tracker:
-						wandb.log({tracker_panel + "-charts/performance/test_average_steps": np.mean(length), tracker_panel + "-charts/control/iteration": trained_episodes})
 						wandb.log({tracker_panel + '-charts/performance/' + key: value for key, value in test_metrics.items()} |
 						          {tracker_panel + '-charts/control/iteration': trained_episodes})
 
 					logger.info('Recording seed %d results' % seed)
-					if record_seed_result(perf_file, perf_keys, seed, start_time, success_rate):
+					if record_seed_result(perf_file, perf_keys, seed, start_time, success_rate, test_metrics['test_average_steps']):
 						logger.info('Updating best model')
 						Path.mkdir(model_root.absolute() / 'best', parents=True, exist_ok=True)
 						save_model(agent_dqn, name, model_root.absolute() / 'best', logger)

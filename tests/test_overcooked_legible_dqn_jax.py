@@ -161,7 +161,7 @@ class TestEntryPoint(unittest.TestCase):
 			(tmp / 'data' / 'configs').mkdir(parents=True)
 			(tmp / 'data' / 'configs' / 'q_network_architectures.yaml').write_text((REPO / 'data' / 'configs' / 'q_network_architectures.yaml').read_text())
 			per_recipe = ['--vdn', '--shaped-reward-final', '0', '--shaped-reward-steps', '100']
-			legible = ['--reward', 'info', '--use-opt-vdn', '--test-eps', '0.05']
+			legible = ['--reward', 'info', '--use-opt-vdn', '--test-eps', '0.05', '--tracker']
 			optimal_root = tmp / 'models' / 'overcooked_single_vdn_dqn_jax' / LAYOUT / '2-agents'
 			for extra in (per_recipe, ['--vdn', '--all-recipes']):
 				self.run_trainer(tmp, 'single', extra)

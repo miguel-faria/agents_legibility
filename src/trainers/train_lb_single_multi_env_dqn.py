@@ -15,6 +15,7 @@ import wandb
 
 from dl_algos.single_model_madqn import MultiEnvSingleMADQN
 from dl_envs.lb_foraging.lb_foraging_coop import FoodCOOPLBForaging
+from dl_utilities.performance_records import best_entry, is_new_best, recorded_rate
 from pathlib import Path
 from itertools import product
 from typing import List
@@ -205,11 +206,10 @@ def main():
 			food_locs = [tuple(x) for x in config_params['food_locs'][dict_idx]]
 		else:
 			food_locs = [tuple(x) for x in product(range(field_size[0]), range(field_size[1]))]
-		trained_keys = list(train_acc.keys())
 		locs_train = []
 		for loc in food_locs:
 			key = '%s, %s' % (loc[0], loc[1])
-			if key not in trained_keys or (key in trained_keys and train_acc[key] < 0.9):
+			if recorded_rate(train_acc.get(key)) < 0.9:
 				locs_train += [loc]
 	
 	with open(data_dir / 'configs' / 'q_network_architectures.yaml') as architecture_file:
@@ -338,6 +338,7 @@ def main():
 									 use_encoding=True, agent_center=True, grid_observation=use_cnn)
 			failed_history = []
 			tests_passed = 0
+			avg_nr_epochs = []
 			env.seed(TEST_RNG_SEED)
 			np.random.seed(TEST_RNG_SEED)
 			rng_gen = np.random.default_rng(TEST_RNG_SEED)
@@ -387,6 +388,7 @@ def main():
 					sys.stdout.flush()
 					epoch += 1
 				
+				avg_nr_epochs += [epoch - 1]		# the final step is not counted, as in the other trainers
 				if finished:
 					tests_passed += 1
 					logger.info('Test %d finished in success' % (i + 1))
@@ -399,15 +401,16 @@ def main():
 			
 			env.close()
 			logger.info('Passed %d tests out of %d for location %dx%d' % (tests_passed, N_TESTS, loc[0], loc[1]))
+			logger.info('Average number of steps per test: %d' % np.mean(avg_nr_epochs))
 			logger.info('Failed tests history:')
 			logger.info(failed_history)
 			
-			if (tests_passed / N_TESTS) > train_acc['%s, %s' % (loc[0], loc[1])]:
+			if is_new_best(train_acc.get('%s, %s' % (loc[0], loc[1])), tests_passed / N_TESTS, np.mean(avg_nr_epochs)):
 				logger.info('Updating best model for current loc')
 				Path.mkdir(model_path.parent.absolute() / 'best', parents=True, exist_ok=True)
 				agent_madqn.save_model(('food_%dx%d' % (loc[0], loc[1])), model_path.parent.absolute() / 'best', logger)
 				agent_madqn.save_checkpoint(('food_%dx%d' % (loc[0], loc[1])), model_path.parent.absolute() / 'best', logger)
-				train_acc['%s, %s' % (loc[0], loc[1])] = tests_passed / N_TESTS
+				train_acc['%s, %s' % (loc[0], loc[1])] = best_entry(tests_passed / N_TESTS, np.mean(avg_nr_epochs))
 			
 			agent_madqn = None
 			gc.collect()
@@ -421,6 +424,7 @@ def main():
 			food_idx = str(n_foods_spawn) + '-food'
 			performance_data[field_idx][food_idx] = train_acc
 			train_file.seek(0)
+			train_file.truncate()
 			sorted_data = dict(
 				[[sorted_key, performance_data[sorted_key]] for sorted_key in
 				 [str(t[0]) + 'x' + str(t[1]) for t in sorted([tuple([int(x) for x in key.split('x')]) for key in performance_data.keys()])]])
@@ -437,6 +441,7 @@ def main():
 			food_idx = str(n_foods) + '-food'
 			performance_data[field_idx][food_idx] = train_acc
 			train_file.seek(0)
+			train_file.truncate()
 			sorted_data = dict(
 				[[sorted_key, performance_data[sorted_key]] for sorted_key in
 				 [str(t[0]) + 'x' + str(t[1]) for t in sorted([tuple([int(x) for x in key.split('x')]) for key in performance_data.keys()])]])

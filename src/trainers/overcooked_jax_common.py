@@ -198,14 +198,14 @@ def run_tests(logger: logging.Logger, env: OvercookedV2Jax, evaluate: Callable, 
               n_tests: int, test_eps: float) -> Tuple[float, dict]:
 	"""
 	Test a trained model with evaluate and, when given, also with greedy_evaluate (tests with --test-eps). Returns the success rate of evaluate and the
-	metrics for the tracker.
+	metrics for the tracker, with the average number of steps of evaluate (timed out tests included) in test_average_steps.
 	"""
 	key = jax.random.PRNGKey(rng_seed)
 	success, length, returns, goals = jax.device_get(evaluate(params, key, goal))
 	tests_passed = log_tests(logger, env, success, length, returns, goals)
 	logger.info('Passed %d tests out of %d%s' % (tests_passed, n_tests, (' with test epsilon %g' % test_eps) if test_eps > 0 else ''))
 	logger.info('Average number of steps per test: %d' % np.mean(length))
-	metrics = {'test_success_rate': tests_passed / n_tests}
+	metrics = {'test_success_rate': tests_passed / n_tests, 'test_average_steps': float(np.mean(length))}
 	if greedy_evaluate is not None:
 		greedy_success, greedy_length = jax.device_get(greedy_evaluate(params, key, goal))[:2]
 		logger.info('Greedy policy: passed %d tests out of %d, average number of steps per test: %d' % (int(greedy_success.sum()), n_tests, np.mean(greedy_length)))
